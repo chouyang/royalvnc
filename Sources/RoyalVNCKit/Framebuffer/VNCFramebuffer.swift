@@ -54,8 +54,9 @@ public final class VNCFramebuffer: NSObjectOrAnyObject {
     /// A pointer to the start of the framebuffer's pixel memory.
     public let surfaceAddress: UnsafeMutableRawPointer
     
-    /// The total number of bytes in the framebuffer's pixel memory.
+    /// The number of visible pixel bytes, excluding allocator row padding.
     public let surfaceByteCount: Int
+	private let surfaceAllocationByteCount: Int
 
     /// The list of logical screens represented in this framebuffer.
 #if canImport(ObjectiveC)
@@ -176,6 +177,7 @@ public final class VNCFramebuffer: NSObjectOrAnyObject {
 #endif
         
         self.surfaceByteCount = width * height * destinationProperties.bytesPerPixel
+		self.surfaceAllocationByteCount = height * destinationProperties.bytesPerRow
 
         if let allocator {
             self.allocator = allocator
@@ -194,7 +196,7 @@ public final class VNCFramebuffer: NSObjectOrAnyObject {
 #endif
         }
         
-        self.surfaceAddress = try self.allocator.allocate(size: surfaceByteCount)
+        self.surfaceAddress = try self.allocator.allocate(size: surfaceAllocationByteCount)
 	}
 
 	deinit {
@@ -225,7 +227,7 @@ public extension VNCFramebuffer {
                           options: ciImageOptions)
         } else {
             let data = Data(bytes: surfaceAddress,
-                            count: surfaceByteCount)
+                            count: surfaceAllocationByteCount)
             
             image = .init(bitmapData: data,
                           bytesPerRow: destinationProperties.bytesPerRow,
@@ -489,8 +491,6 @@ private extension VNCFramebuffer {
 			return
 		}
 
-		let frameBufferWidth = width
-
 		let regionWidth = Int(region.size.width)
 		let regionHeight = Int(region.size.height)
 
@@ -514,7 +514,7 @@ private extension VNCFramebuffer {
 		data.withUnsafeBytes { sourcePixelDataPtr in
 			for row in 0..<regionHeight {
 				let sourceRowOffset = sourceOffsetOf(row: row, width: regionWidth)
-				let destinationRowOffset = destinationOffsetOf(row: row + regionY, width: frameBufferWidth)
+				let destinationRowOffset = destinationSurfaceOffsetOf(row: row + regionY)
 
 				if !needsColorConversion { // Fast Path
 					let sourceColumnOffsetStart = sourceOffsetOf(column: 0)
@@ -591,8 +591,6 @@ private extension VNCFramebuffer {
 
         let fixedAlpha = UInt8(destinationProperties.alphaMax)
 
-		let frameBufferWidth = width
-
 		let regionWidth = Int(region.size.width)
 		let regionHeight = Int(region.size.height)
 
@@ -630,7 +628,7 @@ private extension VNCFramebuffer {
 			guard let destinationPixelDataBytes = destinationPixelDataBytesPtr.baseAddress else { return }
 
 			for row in 0..<regionHeight {
-				let destinationRowOffset = destinationOffsetOf(row: row + regionY, width: frameBufferWidth)
+				let destinationRowOffset = destinationSurfaceOffsetOf(row: row + regionY)
 				let destinationColumnOffsetStart = destinationOffsetOf(column: 0 + regionX)
 
 				let destinationOffset = destinationRowOffset + destinationColumnOffsetStart
@@ -670,8 +668,6 @@ private extension VNCFramebuffer {
     }
 
 	func bufferData(ofRegion region: VNCRegion) -> Data {
-		let frameBufferWidth = width
-
 		let regionWidth = Int(region.size.width)
 		let regionHeight = Int(region.size.height)
 
@@ -699,7 +695,7 @@ private extension VNCFramebuffer {
 			var idx = 0
 
 			for row in regionY..<regionY + regionHeight {
-				let rowOffset = destinationOffsetOf(row: row, width: frameBufferWidth)
+				let rowOffset = destinationSurfaceOffsetOf(row: row)
 
 				let columnOffsetStart = destinationOffsetOf(column: regionX)
 				let offset = rowOffset + columnOffsetStart
@@ -753,6 +749,10 @@ private extension VNCFramebuffer {
 
 // MARK: - Destination Offsets
 private extension VNCFramebuffer {
+	func destinationSurfaceOffsetOf(row: Int) -> Int {
+		destinationProperties.bytesPerRow * row
+	}
+
     func destinationOffsetOf(row: Int,
 							 width: Int) -> Int {
 		PixelUtils.offsetOf(row: row,
@@ -778,40 +778,38 @@ extension VNCFramebuffer {
         defer { unlockSurfaceReadOnly() }
 
         pixelDataSize = surfaceByteCount
-
-        let rgbaDataCopy = Self.copyBGRAtoRGBA(srcBuffer: surfaceAddress,
-                                               byteCount: pixelDataSize)
-
-        return rgbaDataCopy
+		let rgbaDataCopy = UnsafeMutableRawPointer.allocate(
+			byteCount: pixelDataSize,
+			alignment: MemoryLayout<UInt32>.alignment
+		)
+		copyPixelDataToRGBA32Unlocked(destinationPixelBuffer: rgbaDataCopy)
+		return rgbaDataCopy
     }
 
     func copyPixelDataToRGBA32(destinationPixelBuffer: UnsafeMutableRawPointer) {
         lockSurfaceReadOnly()
         defer { unlockSurfaceReadOnly() }
-        
-        GraphicsUtils.copyBGRAtoRGBA(
-            srcBuffer: surfaceAddress,
-            dstBuffer: destinationPixelBuffer,
-            byteCount: surfaceByteCount
-        )
+
+		copyPixelDataToRGBA32Unlocked(destinationPixelBuffer: destinationPixelBuffer)
     }
+
+	private func copyPixelDataToRGBA32Unlocked(destinationPixelBuffer: UnsafeMutableRawPointer) {
+		let visibleBytesPerRow = width * destinationProperties.bytesPerPixel
+		for row in 0..<height {
+			GraphicsUtils.copyBGRAtoRGBA(
+				srcBuffer: surfaceAddress.advanced(
+					by: row * destinationProperties.bytesPerRow
+				),
+				dstBuffer: destinationPixelBuffer.advanced(
+					by: row * visibleBytesPerRow
+				),
+				byteCount: visibleBytesPerRow
+			)
+		}
+	}
 
     func destroyRGBA32PixelData(_ buffer: UnsafeMutableRawPointer) {
         buffer.deallocate()
-    }
-
-    private static func copyBGRAtoRGBA(srcBuffer: UnsafeRawPointer,
-                                       byteCount: Int) -> UnsafeMutableRawPointer {
-        let dstBuffer = UnsafeMutableRawPointer.allocate(byteCount: byteCount,
-                                                         alignment: MemoryLayout<UInt8>.alignment)
-
-        GraphicsUtils.copyBGRAtoRGBA(
-            srcBuffer: srcBuffer,
-            dstBuffer: dstBuffer,
-            byteCount: byteCount
-        )
-
-        return dstBuffer
     }
 }
 

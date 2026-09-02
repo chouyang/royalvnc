@@ -34,7 +34,7 @@ public extension VNCConnection {
 
 		let sendPixelFormatMessage = VNCProtocol.SetPixelFormat(pixelFormat: newPixelFormat)
 
-		clientToServerMessageQueue.enqueue(sendPixelFormatMessage)
+		enqueueClientToServerMessage(sendPixelFormatMessage)
 
 		recreateFramebuffer(size: framebuffer.size,
 							screens: framebuffer.screens,
@@ -49,7 +49,8 @@ public extension VNCConnection {
 #endif
     func mouseMove(x: UInt16, y: UInt16) {
         enqueueMouseEvent(nonNormalizedX: x,
-                          nonNormalizedY: y)
+                          nonNormalizedY: y,
+                          isMove: true)
     }
 
 #if canImport(ObjectiveC)
@@ -91,6 +92,12 @@ public extension VNCConnection {
 
             updateMouseButtonState(wheel: wheel,
                                    isDown: false)
+
+            // Wheel buttons are pulses in RFB. Send the release explicitly;
+            // otherwise the server can keep the wheel button latched until a
+            // later pointer event happens to clear it.
+            enqueueMouseEvent(nonNormalizedX: x,
+                              nonNormalizedY: y)
         }
     }
 }

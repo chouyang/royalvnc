@@ -77,7 +77,8 @@ extension VNCFramebuffer {
 
 			let bitsPerPixel = 32
 			let bytesPerPixel = 4
-			let bytesPerRow = width * bytesPerPixel
+			let unalignedBytesPerRow = width * bytesPerPixel
+			let bytesPerRow = (unalignedBytesPerRow + 15) & ~15
 
             let bits = Int((Double(colorDepth) / 3.0).rounded(.down))
 			let colorMax = Int((1 << bits) - 1)

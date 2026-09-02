@@ -21,7 +21,7 @@ extension VNCConnection {
 		}
 	}
 
-	func sendFramebufferUpdateRequest() async throws {
+	func enqueueFramebufferUpdateRequest() {
 		guard let framebuffer,
               !state.areContinuousUpdatesEnabled else {
             return
@@ -32,9 +32,14 @@ extension VNCConnection {
 		let fullFramebufferRegion = VNCRegion(location: .zero,
 											  size: framebuffer.size)
 
-		// Request next update
-		try await sendFramebufferUpdateRequest(incremental: incremental,
-											   region: fullFramebufferRegion)
+		let message = VNCProtocol.FramebufferUpdateRequest(
+			incremental: incremental,
+			xPosition: fullFramebufferRegion.location.x,
+			yPosition: fullFramebufferRegion.location.y,
+			width: fullFramebufferRegion.size.width,
+			height: fullFramebufferRegion.size.height
+		)
+		enqueueClientToServerMessage(message)
 
 		if !incremental {
 			state.incrementalUpdatesEnabled = true
@@ -61,25 +66,18 @@ extension VNCConnection {
 private extension VNCConnection {
 	func send() async throws {
 		guard !state.disconnectRequested,
-              connection.isReady,
-			  let message = clientToServerMessageQueue.dequeue() else {
-			try await Task.sleep(seconds: 0.01)
+              connection.isReady else {
+			return
+		}
 
+		guard let message = clientToServerMessageQueue.dequeue() else {
+			// Sleep until a producer enqueues work instead of polling every
+			// 10 ms. Pointer-down events can now reach the socket immediately.
+			await clientToServerMessageSignal.wait()
 			return
 		}
 
 		try await sendMessage(message)
-	}
-
-	func sendFramebufferUpdateRequest(incremental: Bool,
-									  region: VNCRegion) async throws {
-		let framebufferUpdateRequest = VNCProtocol.FramebufferUpdateRequest(incremental: incremental,
-																			xPosition: region.location.x,
-																			yPosition: region.location.y,
-																			width: region.size.width,
-																			height: region.size.height)
-
-		try await sendMessage(framebufferUpdateRequest)
 	}
 
 	func sendEnableContinuousUpdates(enable: Bool,

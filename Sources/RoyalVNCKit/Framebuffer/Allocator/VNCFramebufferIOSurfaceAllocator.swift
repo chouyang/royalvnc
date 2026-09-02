@@ -18,7 +18,10 @@ public final class VNCFramebufferIOSurfaceAllocator: VNCFramebufferAllocator {
     /// The number of bytes per row.
     public let bytesPerRow: Int
     
-    var surface: IOSurface?
+    /// The shared surface backing the framebuffer. Rendering clients can bind
+    /// this directly to Metal and avoid rebuilding a full `CGImage` for every
+    /// framebuffer update.
+    public private(set) var surface: IOSurface?
     
     private static let surfaceLockOptionsReadOnly: IOSurfaceLockOptions = [ .readOnly ]
     private static let surfaceLockOptionsReadWrite: IOSurfaceLockOptions = [ ]

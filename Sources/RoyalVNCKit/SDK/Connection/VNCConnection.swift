@@ -67,6 +67,7 @@ public final class VNCConnection: NSObjectOrAnyObject {
 	let clipboardMonitor: VNCClipboardMonitor
 
 	var clientToServerMessageQueue = Queue<VNCSendableMessage>()
+	let clientToServerMessageSignal = AsyncSignal()
 
     var mouseButtonState: VNCProtocol.MousePointerButton = [ ]
 
@@ -289,6 +290,7 @@ extension VNCConnection {
 		guard !state.disconnectRequested else { return }
 
 		state.disconnectRequested = true
+		clientToServerMessageSignal.signal()
 		updateConnectionState(.disconnecting)
 
 		connection.setStatusUpdateHandler(nil)
@@ -365,7 +367,6 @@ private extension VNCConnection {
 		Task {
 			do {
 				try await handshake()
-				try await sendFramebufferUpdateRequest()
 			} catch {
 				handleBreakingError(error)
 
@@ -374,8 +375,9 @@ private extension VNCConnection {
 
 			updateConnectionState(.connected)
 
-			startReceiveLoop()
 			startSendLoop()
+			startReceiveLoop()
+			enqueueFramebufferUpdateRequest()
 		}
 	}
 

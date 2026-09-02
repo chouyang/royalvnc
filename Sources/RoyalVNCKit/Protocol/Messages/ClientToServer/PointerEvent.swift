@@ -12,6 +12,11 @@ extension VNCProtocol {
 
 		let xPosition: UInt16
 		let yPosition: UInt16
+
+		/// True for pure pointer-motion events (no button state change). Only
+		/// these may be coalesced in the send queue; a button release also has
+		/// an empty mask but must never be replaced by a later move.
+		let isMove: Bool
 	}
 }
 
@@ -34,11 +39,14 @@ extension VNCProtocol.PointerEvent {
 	}
 
 	init(buttons: VNCProtocol.MousePointerButton,
-		 position: VNCProtocol.MousePosition) {
+		 position: VNCProtocol.MousePosition,
+		 isMove: Bool = false) {
 		self.buttonMask = buttons.rawValue
 
 		self.xPosition = position.x
 		self.yPosition = position.y
+
+		self.isMove = isMove
 	}
 
 	func send(connection: NetworkConnectionWriting) async throws {
