@@ -56,6 +56,11 @@ public extension VNCConnection {
 
 		public let frameEncodings: [VNCFrameEncodingType]
 
+		/// Apple's screen-sharing server (RFB 3.889) historically expected
+		/// Meta/Hyper keysyms for Option/Command. Set to false to send the
+		/// generic Alt/Super keysyms instead.
+		public var remapsModifierKeysForAppleRemoteDesktop = true
+
 #if canImport(ObjectiveC)
 		@objc(frameEncodings)
 #endif

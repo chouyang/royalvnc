@@ -19,6 +19,23 @@ extension VNCProtocol.ARDAuthentication {
             self.publicKey = publicKey
         }
 
+		/// UTF-8 bytes of `string`, truncated on a Character boundary so the
+		/// result never exceeds `maxBytes` and never splits a scalar.
+		static func utf8Bytes(of string: String, maxBytes: Int) -> [UInt8] {
+			var bytes = [UInt8]()
+			bytes.reserveCapacity(maxBytes)
+
+			for character in string {
+				let encoded = Array(String(character).utf8)
+
+				guard bytes.count + encoded.count <= maxBytes else { break }
+
+				bytes.append(contentsOf: encoded)
+			}
+
+			return bytes
+		}
+
         init?(agreement: DiffieHellmanKeyAgreement,
               username: String,
               password: String) {
@@ -48,34 +65,26 @@ extension VNCProtocol.ARDAuthentication {
 
             guard randomCredsDataSuccess else { return nil }
 
-			let usernameLength = username.utf8.count
-			let passwordLength = password.utf8.count
+			// Each half of the buffer holds a null terminated C string, so at
+			// most 63 bytes of payload. Truncating by Character (as this used
+			// to) is unsafe for multi-byte text: `index(offsetBy:)` overruns a
+			// short string that happens to encode to more than 63 bytes, and a
+			// 63-Character cap can still encode to 252 bytes and overflow the
+			// fixed 128-byte buffer below.
+			let maxLength = (credArraySize / 2) - 1
 
-			let maxLength = 63
+			let usernameBytes = Self.utf8Bytes(of: username, maxBytes: maxLength)
+			let passwordBytes = Self.utf8Bytes(of: password, maxBytes: maxLength)
 
-			// Cap length at 63 as index is 0
-			let cappedUsername = usernameLength > maxLength
-				? String(username[username.startIndex..<username.index(username.startIndex, offsetBy: maxLength)])
-				: username
-
-			let cappedUsernameLength = cappedUsername.utf8.count
-
-			let cappedPassword = passwordLength > maxLength
-				? String(password[password.startIndex..<password.index(password.startIndex, offsetBy: maxLength)])
-				: password
-
-			let cappedPasswordLength = cappedPassword.utf8.count
-
-            // Convert username and password strings into C strings
-            let usernameC = cappedUsername.utf8CString
-            let passwordC = cappedPassword.utf8CString
+			let cappedUsernameLength = usernameBytes.count
+			let cappedPasswordLength = passwordBytes.count
 
 			// Merge username and password into single array
 			let fillCredsSuccess = creds.withUnsafeMutableBytes {
 				guard let credsBytes = $0.baseAddress else { return false }
 
-				let copyUsernameSuccess = usernameC.withUnsafeBytes { usernameCBytesPtr in
-					guard let usernameCBytes = usernameCBytesPtr.baseAddress else { return false }
+				let copyUsernameSuccess = usernameBytes.withUnsafeBytes { usernameCBytesPtr in
+					guard let usernameCBytes = usernameCBytesPtr.baseAddress else { return cappedUsernameLength == 0 }
 
 					credsBytes.copyMemory(from: usernameCBytes,
 										  byteCount: cappedUsernameLength)
@@ -85,8 +94,8 @@ extension VNCProtocol.ARDAuthentication {
 
 				guard copyUsernameSuccess else { return false }
 
-				let copyPasswordSuccess = passwordC.withUnsafeBytes { passwordCBytesPtr in
-					guard let passwordCBytes = passwordCBytesPtr.baseAddress else { return false }
+				let copyPasswordSuccess = passwordBytes.withUnsafeBytes { passwordCBytesPtr in
+					guard let passwordCBytes = passwordCBytesPtr.baseAddress else { return cappedPasswordLength == 0 }
 
 					let credsBytesStartingAtPassword = credsBytes.advanced(by: credArraySize / 2)
 

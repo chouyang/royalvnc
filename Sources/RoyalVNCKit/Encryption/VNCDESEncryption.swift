@@ -48,19 +48,14 @@ private extension VNCDESEncryption {
 
 	static func paddedKey(_ key: String) -> Data {
 		let maxKeyLength = 8
-		let actualKeyLength = key.count
 
+		// The DES key is the first 8 *bytes* of the password, zero padded.
+		// Counting Characters instead would mis-key any multi-byte password,
+		// and converting the signed CChar of a non-ASCII byte to UInt8 traps.
 		var paddedKey = Data(count: maxKeyLength)
 
-		key.withCString { keyPtr in
-			// key is simply password padded with nulls
-			for idx in 0..<maxKeyLength {
-				if idx < actualKeyLength {
-					paddedKey[idx] = .init(keyPtr[idx])
-				} else {
-					paddedKey[idx] = 0
-				}
-			}
+		for (idx, byte) in key.utf8.prefix(maxKeyLength).enumerated() {
+			paddedKey[idx] = byte
 		}
 
 		return paddedKey
