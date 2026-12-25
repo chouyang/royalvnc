@@ -1,4 +1,6 @@
-#if !os(Linux) && !os(Windows) && !os(Android)
+// Not on iOS: Apple requires a privacy manifest in every dynamic library that
+// uses UserDefaults, and refuses uploads without one. No iOS client uses this.
+#if !os(iOS) && !os(Linux) && !os(Windows) && !os(Android)
 #if canImport(FoundationEssentials)
 import FoundationEssentials
 #else
