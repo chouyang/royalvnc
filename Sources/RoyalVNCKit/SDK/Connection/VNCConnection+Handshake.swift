@@ -268,7 +268,9 @@ private extension VNCConnection {
 		let serverPixelFormat = serverInit.pixelFormat
 
 		// Force our own pixel format
-		let clientPixelFormat = VNCProtocol.PixelFormat(depth: settings.colorDepth.rawValue)
+		quality.level = quality.wantedLevel
+
+		let clientPixelFormat = pixelFormat(for: quality.level)
 
 		logger.logDebug("Forcing pixel format: \(clientPixelFormat)")
 

@@ -9,47 +9,72 @@ extension VNCProtocol {
 		let encodingType = VNCFrameEncodingType.zlib.rawValue
 
 		let zStream: ZlibStream
+
+		private let pixels = PixelMemory()
     }
 }
 
+/// Memory for decompressed pixels, kept from one rectangle to the next. Getting
+/// and clearing it anew for a large desktop takes as long as filling it.
+private final class PixelMemory {
+	private var memory = UnsafeMutableRawBufferPointer(start: nil, count: 0)
+
+	func reserve(_ count: Int) -> UnsafeMutableRawBufferPointer {
+		if memory.count < count {
+			memory.deallocate()
+			memory = .allocate(byteCount: count, alignment: 16)
+		}
+
+		return .init(rebasing: memory[..<count])
+	}
+
+	deinit {
+		memory.deallocate()
+	}
+}
+
 extension VNCProtocol.ZlibEncoding {
+	/// Large enough to be worth waking up for, small enough that decompressing
+	/// keeps up with the network instead of starting after it.
+	private static let pieceSize = 1024 * 64
+
     func decodeRectangle(_ rectangle: VNCProtocol.Rectangle,
                          framebuffer: VNCFramebuffer,
                          connection: NetworkConnectionReading,
                          logger: VNCLogger) async throws {
-		let compressedData = try await Self.retrieveCompressedData(connection: connection,
-																   logger: logger)
+		var remainingBytes = Int(try await connection.readUInt32())
 
-        let bytesPerPixel = framebuffer.sourceProperties.bytesPerPixel
+		let totalRAWBytes = Int(rectangle.width) * Int(rectangle.height) * framebuffer.sourceProperties.bytesPerPixel
 
-		let totalRAWBytes = rectangle.width <= 0 && rectangle.height <= 0
-			? UInt(0)
-			: UInt(Int(rectangle.width) * Int(rectangle.height) * bytesPerPixel)
-
-		var data: Data
-
-		do {
-			data = try zStream.decompressedData(compressedData: compressedData,
-												uncompressedSize: totalRAWBytes)
-
-			// TODO: Not sure if it makes sense to switch to the dynamic version. Need to profile!
-//			data = try zStream.decompressedData(compressedData: compressedData)
-		} catch {
-			throw VNCError.protocol(.frameDecode(encodingType: encodingType, underlyingError: error))
+		guard remainingBytes > 0, totalRAWBytes > 0 else {
+			throw VNCError.protocol(.noData)
 		}
 
-        guard !data.isEmpty else {
-			throw VNCError.protocol(.noData)
-        }
+		let output = pixels.reserve(totalRAWBytes)
+		var count = 0
 
-        guard data.count == totalRAWBytes else {
+		while remainingBytes > 0 {
+			let length = min(remainingBytes, Self.pieceSize)
+			let piece = try await connection.read(minimumLength: length,
+												  maximumLength: length)
+
+			remainingBytes -= piece.count
+
+			do {
+				try zStream.decompress(piece, into: output, count: &count)
+			} catch {
+				throw VNCError.protocol(.frameDecode(encodingType: encodingType, underlyingError: error))
+			}
+		}
+
+        guard count == totalRAWBytes else {
 			throw VNCError.protocol(.invalidData)
         }
 
 		let region = rectangle.region
 
         framebuffer.update(region: region,
-                           data: &data)
+                           pixels: .init(output))
 
 		framebuffer.didUpdate(region: region)
     }

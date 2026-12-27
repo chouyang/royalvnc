@@ -52,6 +52,8 @@ public final class VNCConnection: NSObjectOrAnyObject {
     private let sharedZRLEZStream: ZlibStream
 
 	// MARK: - Internal Properties
+	let quality = PictureQualityControl()
+
     let taskPriority = TaskPriority.high
 
 	var receiveTask: Task<(), Error>?
@@ -148,6 +150,11 @@ public final class VNCConnection: NSObjectOrAnyObject {
 		var customizedFrameEncodings = settings.frameEncodings.map({ $0.rawValue })
 
 		// TODO: Remove once we support ZRLE for non-24-bit pixel formats
+		if quality.level != nil, state.isAppleRemoteDesktop {
+			// The pixel format may change to one with 16 bits later.
+			customizedFrameEncodings.removeAll(where: { $0 == VNCFrameEncodingType.zrle.rawValue })
+		}
+
 		if let pixelFormat = state.pixelFormat,
 		   customizedFrameEncodings.contains(VNCFrameEncodingType.zrle.rawValue),
 		   !VNCProtocol.ZRLEEncoding.supportsPixelFormat(pixelFormat) {
@@ -183,8 +190,11 @@ public final class VNCConnection: NSObjectOrAnyObject {
 		])
 
 		if usesTightEncoding {
-            // TODO: Make configurable
-			encs.append(VNCPseudoEncodingType.jpegQualityLevel6.rawValue)
+			let jpegQualityLevel = quality.level.map { $0.jpegQualityLevel } ?? .jpegQualityLevel6
+
+			if let jpegQualityLevel {
+				encs.append(jpegQualityLevel.rawValue)
+			}
 		}
 
 		let uniqueEncs = encs.uniqued()

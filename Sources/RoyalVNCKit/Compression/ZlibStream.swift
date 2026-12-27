@@ -36,6 +36,45 @@ extension ZlibStream {
 		try stream.inflateReset()
 	}
 
+	/// Decompresses the next piece of a longer block, so that this can start
+	/// before the whole block has arrived.
+	/// - Parameter count: The bytes of `output` filled so far.
+	func decompress(_ piece: Data,
+					into output: UnsafeMutableRawBufferPointer,
+					count: inout Int) throws {
+		let stream = self.stream
+		var piece = piece
+
+		try piece.withUnsafeMutableBytes { input in
+			guard let inputBytes = input.baseAddress?.assumingMemoryBound(to: Bytef.self),
+				  let outputBytes = output.baseAddress?.assumingMemoryBound(to: Bytef.self) else {
+				throw VNCError.protocol(.zlibDecompress(underlyingError: nil))
+			}
+
+			stream.nextIn = inputBytes
+			stream.availIn = .init(input.count)
+
+			// Goes on when the output is full: the block ends with a marker that
+			// produces none, and the stream needs to have seen it.
+			while stream.availIn > 0 {
+				stream.nextOut = outputBytes.advanced(by: count)
+				stream.availOut = .init(output.count - count)
+
+				do {
+					let isDone = try stream.inflate(flush: .noFlush)
+
+					count = output.count - Int(stream.availOut)
+
+					if isDone {
+						break
+					}
+				} catch {
+					throw VNCError.protocol(.zlibDecompress(underlyingError: error))
+				}
+			}
+		}
+	}
+
     func decompressedData(compressedData: Data) throws -> Data {
 		let stream = self.stream
 		let flush = ZlibFlush.noFlush

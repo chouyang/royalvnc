@@ -110,69 +110,31 @@ private extension VNCFramebuffer.PixelUtils {
 			return colorMapChannelValue
 		}
 
-		let sourceDepth = sourceProperties.colorDepth
 		let sourceMax: Int
 		let sourceShift: Int
-
-		let destinationDepth = destinationProperties.colorDepth
 		let destinationMax: Int
-		let destinationShift: Int
 
 		switch colorChannel {
 			case .red:
 				sourceMax = sourceProperties.redMax
 				sourceShift = sourceProperties.redShift
-
 				destinationMax = destinationProperties.redMax
-				destinationShift = destinationProperties.redShift
 			case .green:
 				sourceMax = sourceProperties.greenMax
 				sourceShift = sourceProperties.greenShift
-
 				destinationMax = destinationProperties.greenMax
-				destinationShift = destinationProperties.greenShift
 			case .blue:
 				sourceMax = sourceProperties.blueMax
 				sourceShift = sourceProperties.blueShift
-
 				destinationMax = destinationProperties.blueMax
-				destinationShift = destinationProperties.blueShift
 		}
 
-		let value = channelValue(sourceColor: sourceColor,
-								 sourceDepth: sourceDepth,
-								 sourceMax: sourceMax,
-								 sourceShift: sourceShift,
-								 destinationDepth: destinationDepth,
-								 destinationMax: destinationMax,
-								 destinationShift: destinationShift)
+		guard sourceMax > 0 else { return 0 }
 
-		return value
-	}
+		// Scaled, not shifted, so that the brightest value stays the brightest.
+		let value = (sourceColor >> sourceShift) & sourceMax
 
-	static func channelValue(sourceColor: Int,
-							 sourceDepth: Int,
-							 sourceMax: Int,
-							 sourceShift: Int,
-							 destinationDepth: Int,
-							 destinationMax: Int,
-							 destinationShift: Int) -> UInt8 {
-		// Retrieve channel value from the source
-		var value = (sourceColor >> sourceShift) & sourceMax
-
-		if sourceMax != destinationMax { // Color range conversion needed?
-			// Calculate channel depth
-			let sourceChannelDepth = sourceDepth / 3
-			let destinationChannelDepth = destinationDepth / 3
-
-			if sourceChannelDepth > destinationChannelDepth { // Reduction: Shift the value right so only the most significant bits remain
-				value >>= sourceChannelDepth - destinationChannelDepth
-			} else { // Extension: Shift the value left so the remaining bits get the most significance
-				value <<= destinationChannelDepth - sourceChannelDepth
-			}
-		}
-
-		return .init(value)
+		return .init((value * destinationMax + sourceMax / 2) / sourceMax)
 	}
 }
 

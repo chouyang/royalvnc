@@ -67,10 +67,23 @@ private extension VNCConnection {
 
 		logger.logDebug("Receiving Framebuffer Update")
 
+		let wantedLevel = quality.wantedLevel
+		let newLevel = wantedLevel == quality.level ? nil : wantedLevel
+
+		var isNextUpdateRequested = false
+		let start = ProcessInfo.processInfo.systemUptime
 		let framebufferUpdate = try await VNCProtocol.FramebufferUpdate.receive(connection: connection,
 																				framebuffer: framebuffer,
 																				encodings: encodings,
-																				logger: logger)
+																				logger: logger) { firstRectangle in
+			// Ask for the next update before decoding this one. Otherwise the server
+			// waits for the decoding and a whole round trip before it starts on it.
+			// A change of quality or of the desktop's size has to come between the two.
+			guard newLevel == nil, !firstRectangle.resizesDesktop else { return }
+
+			enqueueFramebufferUpdateRequest()
+			isNextUpdateRequested = true
+		}
 
 		logger.logDebug("Received Framebuffer Update: \(framebufferUpdate)")
 
@@ -79,7 +92,21 @@ private extension VNCConnection {
 		try framebuffer.writeSurface()
 		*/
 
-		enqueueFramebufferUpdateRequest()
+		let end = ProcessInfo.processInfo.systemUptime
+		let updatedPixels = framebufferUpdate.rectangles.reduce(0) { $0 + Int($1.width) * Int($1.height) }
+		let allPixels = max(Int(framebuffer.size.width) * Int(framebuffer.size.height), 1)
+
+		quality.pictureArrived(after: end - start,
+							   showing: min(Double(updatedPixels) / Double(allPixels), 1),
+							   at: end)
+
+		if let newLevel {
+			try changePictureQuality(to: newLevel)
+		} else if !isNextUpdateRequested || !state.incrementalUpdatesEnabled {
+			// If the desktop was resized by a later rectangle, the request above was
+			// for changes to the old one, and the new one starts out empty.
+			enqueueFramebufferUpdateRequest()
+		}
 	}
 
 	func handleSetColourMapEntriesMessage() async throws {
@@ -136,5 +163,12 @@ private extension VNCConnection {
 		}
 
 		enqueueFramebufferUpdateRequest()
+	}
+}
+
+private extension VNCProtocol.Rectangle {
+	var resizesDesktop: Bool {
+		encodingType == VNCPseudoEncodingType.desktopSize.rawValue.rawValue
+			|| encodingType == VNCPseudoEncodingType.extendedDesktopSize.rawValue.rawValue
 	}
 }

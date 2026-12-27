@@ -77,6 +77,25 @@ extension VNCConnection {
 		}
 	}
 
+	/// A Mac scrolls by a single point for every event with only the wheel's
+	/// button down, whether it was released in between or not. Following a finger
+	/// takes hundreds of them a second, so they are sent as one.
+	func enqueueWheelEvents(_ wheel: VNCMouseWheel,
+							nonNormalizedX: UInt16,
+							nonNormalizedY: UInt16,
+							steps: UInt32) {
+		guard settings.inputMode != .none else { return }
+
+		let position = normalizedMousePosition(x: nonNormalizedX,
+											   y: nonNormalizedY)
+
+		enqueueClientToServerMessage(VNCProtocol.WheelEvents(
+			step: .init(buttons: wheel.mousePointerButton, position: position),
+			steps: Int(steps),
+			release: .init(buttons: mouseButtonState, position: position)
+		))
+	}
+
 	func enqueueClientCutTextMessage(_ text: String) {
 		let clientCutTextMessage = VNCProtocol.ClientCutText(text: text)
 

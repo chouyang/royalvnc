@@ -14,10 +14,13 @@ extension VNCProtocol {
 }
 
 extension VNCProtocol.FramebufferUpdate {
+	/// - Parameter didStart: Called with the header of the first rectangle, before
+	///   its content arrives.
 	static func receive(connection: NetworkConnectionReading,
 						framebuffer: VNCFramebuffer,
 						encodings: Encodings,
-						logger: VNCLogger) async throws -> Self {
+						logger: VNCLogger,
+						didStart: (VNCProtocol.Rectangle) -> Void) async throws -> Self {
 		try await connection.readPadding()
 		let numberOfRectangles = try await connection.readUInt16()
 
@@ -43,6 +46,10 @@ extension VNCProtocol.FramebufferUpdate {
 			let rectangle = try await VNCProtocol.Rectangle.receive(connection: connection)
 
 			logger.logDebug("Got rectangle header \(idx + 1)/\(numberOfRectangles): \(rectangle)")
+
+			if idx == 0 {
+				didStart(rectangle)
+			}
 
 			let encodingType = rectangle.encodingType
 

@@ -77,14 +77,17 @@ public final class VNCFramebuffer: NSObjectOrAnyObject {
 	}
 
 	// MARK: - Internal Properties
-	let sourcePixelFormat: VNCProtocol.PixelFormat
+	private(set) var sourcePixelFormat: VNCProtocol.PixelFormat
 	weak var delegate: VNCFramebufferDelegate?
 	let logger: VNCLogger
 
-	let sourceProperties: Properties
+	private(set) var sourceProperties: Properties
 	let destinationProperties: Properties
 
-	let needsColorConversion: Bool
+	var needsColorConversion: Bool {
+		sourceProperties.bytesPerPixel != destinationProperties.bytesPerPixel ||
+		sourceProperties.bitsPerPixel != destinationProperties.bitsPerPixel
+	}
     
 #if canImport(IOSurface) && canImport(CoreVideo)
     var ioSurface: IOSurface? {
@@ -160,9 +163,6 @@ public final class VNCFramebuffer: NSObjectOrAnyObject {
 
 		self.sourceProperties = sourceProperties
 		self.destinationProperties = destinationProperties
-
-		self.needsColorConversion = sourceProperties.bytesPerPixel != destinationProperties.bytesPerPixel ||
-									sourceProperties.bitsPerPixel != destinationProperties.bitsPerPixel
 
 #if canImport(CoreImage)
 		self.ciContext = .init(options: [
@@ -284,8 +284,22 @@ public extension VNCFramebuffer {
 
 // MARK: - Internal API
 extension VNCFramebuffer {
+	/// Changes what the pixels from the server look like. Those already here stay.
+	func changeSourcePixelFormat(_ pixelFormat: VNCProtocol.PixelFormat) {
+		sourcePixelFormat = pixelFormat
+		sourceProperties = .init(pixelFormat: pixelFormat,
+								 width: Int(size.width))
+	}
+
 	func update(region: VNCRegion,
 				data: inout Data) {
+		data.withUnsafeBytes {
+			update(region: region, pixels: $0)
+		}
+	}
+
+	func update(region: VNCRegion,
+				pixels: UnsafeRawBufferPointer) {
 		logger.logDebug("Framebuffer Update Region \(region)")
 
 		guard isValidRegion(region) else {
@@ -295,7 +309,7 @@ extension VNCFramebuffer {
 		}
 
 		lockSurfaceReadWrite()
-		updatePixelBufferWithData(&data, forRegion: region)
+		updatePixelBuffer(with: pixels, forRegion: region)
 		unlockSurfaceReadWrite()
 	}
 
@@ -481,8 +495,8 @@ extension VNCFramebuffer {
 
 // MARK: - Update Framebuffer
 private extension VNCFramebuffer {
-	func updatePixelBufferWithData(_ data: inout Data,
-								   forRegion region: VNCRegion) {
+	func updatePixelBuffer(with pixels: UnsafeRawBufferPointer,
+						   forRegion region: VNCRegion) {
 		guard width > 0,
 			  height > 0,
 			  region.size.width > 0,
@@ -497,70 +511,57 @@ private extension VNCFramebuffer {
 		let regionX = Int(region.location.x)
 		let regionY = Int(region.location.y)
 
-		let sourceBytesPerPixel = sourceProperties.bytesPerPixel
-		let destinationBytesPerPixel = destinationProperties.bytesPerPixel
+		guard let source = pixels.baseAddress,
+			  pixels.count >= sourceOffsetOf(row: regionHeight, width: regionWidth) else {
+			logger.logError("Too little data to update framebuffer with")
 
-		let needsColorConversion = self.needsColorConversion
-		let logger = self.logger
+			return
+		}
 
 		let fixedAlpha = UInt8(destinationProperties.alphaMax)
-		let alphaOffset = destinationBytesPerPixel - 1
+		// The last of the four bytes, whatever the byte order.
+		let opaque = UInt32(littleEndian: UInt32(fixedAlpha) << 24)
 
-		let sourceColumnLength = regionWidth * sourceBytesPerPixel
-		let destinationColumnLength = regionWidth * destinationBytesPerPixel
+		let isPacked16BitColor = sourceProperties.bitsPerPixel == 16 && sourcePixelFormat.trueColor && !sourcePixelFormat.bigEndian
+		let red = PackedChannel(max: sourcePixelFormat.redMax, shift: sourcePixelFormat.redShift)
+		let green = PackedChannel(max: sourcePixelFormat.greenMax, shift: sourcePixelFormat.greenShift)
+		let blue = PackedChannel(max: sourcePixelFormat.blueMax, shift: sourcePixelFormat.blueShift)
 
-        let targetBase = surfaceAddress
+		for row in 0..<regionHeight {
+			let sourceRowOffset = sourceOffsetOf(row: row, width: regionWidth)
+			let target = surfaceAddress.advanced(by: destinationSurfaceOffsetOf(row: row + regionY) + destinationOffsetOf(column: regionX))
 
-		data.withUnsafeBytes { sourcePixelDataPtr in
-			for row in 0..<regionHeight {
-				let sourceRowOffset = sourceOffsetOf(row: row, width: regionWidth)
-				let destinationRowOffset = destinationSurfaceOffsetOf(row: row + regionY)
+			if !needsColorConversion { // Fast Path
+				let sourceRow = source.advanced(by: sourceRowOffset)
+				let length = regionWidth * MemoryLayout<UInt32>.size
+				var offset = 0
 
-				if !needsColorConversion { // Fast Path
-					let sourceColumnOffsetStart = sourceOffsetOf(column: 0)
-					let destinationColumnOffsetStart = destinationOffsetOf(column: 0 + regionX)
+				while offset < length {
+					let pixel = sourceRow.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
 
-					let sourceOffset = sourceRowOffset + sourceColumnOffsetStart
-					let destinationOffset = destinationRowOffset + destinationColumnOffsetStart
+					target.storeBytes(of: pixel | opaque, toByteOffset: offset, as: UInt32.self)
+					offset += MemoryLayout<UInt32>.size
+				}
+			} else if isPacked16BitColor { // Fast Path for 16-bit pixels
+				let sourceRow = source.advanced(by: sourceRowOffset)
 
-					guard let source = sourcePixelDataPtr.baseAddress?.advanced(by: sourceOffset) else {
-						logger.logError("Failed to get baseAddress of data to update framebuffer with")
+				for column in 0..<regionWidth {
+					let pixel = UInt32(UInt16(littleEndian: sourceRow.loadUnaligned(fromByteOffset: column * 2, as: UInt16.self)))
+					let color = red.value(of: pixel) << 16 | green.value(of: pixel) << 8 | blue.value(of: pixel)
 
-						return
-					}
+					target.storeBytes(of: color.littleEndian | opaque, toByteOffset: column * 4, as: UInt32.self)
+				}
+			} else { // Slow Path
+				for column in 0..<regionWidth {
+					let destinationPixel = destinationPixelWith(sourcePixelData: pixels,
+																sourcePixelDataOffset: sourceRowOffset + sourceOffsetOf(column: column))
 
-					let target = targetBase.advanced(by: destinationOffset)
+					let targetPixel = target.advanced(by: destinationOffsetOf(column: column)).assumingMemoryBound(to: UInt8.self)
 
-					target.copyMemory(from: source,
-									  byteCount: sourceColumnLength)
-
-					let targetArr = target.assumingMemoryBound(to: UInt8.self)
-
-                    var idx = alphaOffset
-
-                    while idx < destinationColumnLength {
-                        targetArr[idx] = fixedAlpha
-
-                        idx += destinationBytesPerPixel
-                    }
-				} else { // Slow Path
-					for column in 0..<regionWidth {
-						let sourceColumnOffset = sourceOffsetOf(column: column)
-						let destinationColumnOffset = destinationOffsetOf(column: column + regionX)
-
-						let sourceOffset = sourceRowOffset + sourceColumnOffset
-						let destinationOffset = destinationRowOffset + destinationColumnOffset
-
-						let destinationPixel = destinationPixelWith(sourcePixelData: sourcePixelDataPtr,
-																	sourcePixelDataOffset: sourceOffset)
-
-						let target = targetBase.advanced(by: destinationOffset).assumingMemoryBound(to: UInt8.self)
-
-						target[0] = destinationPixel.blue
-						target[1] = destinationPixel.green
-						target[2] = destinationPixel.red
-						target[3] = fixedAlpha
-					}
+					targetPixel[0] = destinationPixel.blue
+					targetPixel[1] = destinationPixel.green
+					targetPixel[2] = destinationPixel.red
+					targetPixel[3] = fixedAlpha
 				}
 			}
 		}
@@ -661,10 +662,11 @@ private extension VNCFramebuffer {
 			return
 		}
 
-		var data = bufferData(ofRegion: sourceRegion)
+		let data = bufferData(ofRegion: sourceRegion)
 
-		updatePixelBufferWithData(&data,
-								  forRegion: destinationRegion)
+		data.withUnsafeBytes {
+			updatePixelBuffer(with: $0, forRegion: destinationRegion)
+		}
     }
 
 	func bufferData(ofRegion region: VNCRegion) -> Data {
@@ -900,3 +902,21 @@ extension VNCFramebuffer {
 	}
 }
 */
+
+/// One of the colors in a pixel of up to 16 bits, scaled to the full range.
+private struct PackedChannel {
+	private let max: UInt32
+	private let shift: UInt32
+	private let scale: UInt32
+
+	init(max: UInt16, shift: UInt8) {
+		self.max = .init(max)
+		self.shift = .init(shift)
+		self.scale = max == 0 ? 0 : ((255 << 16) + self.max / 2) / self.max
+	}
+
+	@inline(__always)
+	func value(of pixel: UInt32) -> UInt32 {
+		(((pixel &>> shift) & max) &* scale &+ 0x8000) &>> 16
+	}
+}

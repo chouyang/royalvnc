@@ -42,6 +42,17 @@ public extension VNCConnection {
 	}
 }
 
+// MARK: - Server
+public extension VNCConnection {
+	/// Whether the server is the one built into macOS. Known once connected.
+#if canImport(ObjectiveC)
+	@objc
+#endif
+	var isAppleRemoteDesktop: Bool {
+		state.isAppleRemoteDesktop
+	}
+}
+
 // MARK: - Mouse Input
 public extension VNCConnection {
 #if canImport(ObjectiveC)
@@ -83,6 +94,14 @@ public extension VNCConnection {
     func mouseWheel(_ wheel: VNCMouseWheel,
                     x: UInt16, y: UInt16,
                     steps: UInt32) {
+        guard steps > 0 else { return }
+
+        if state.isAppleRemoteDesktop {
+            enqueueWheelEvents(wheel, nonNormalizedX: x, nonNormalizedY: y, steps: steps)
+
+            return
+        }
+
         for _ in 0..<steps {
             updateMouseButtonState(wheel: wheel,
                                    isDown: true)

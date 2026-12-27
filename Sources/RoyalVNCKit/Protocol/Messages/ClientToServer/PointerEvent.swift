@@ -53,3 +53,33 @@ extension VNCProtocol.PointerEvent {
 		try await connection.write(data: data)
 	}
 }
+
+extension VNCProtocol {
+	/// Several pointer events that are written at once.
+	struct WheelEvents: VNCSendableMessage {
+		let messageType: UInt8 = 5
+
+		let step: PointerEvent
+		let steps: Int
+		let release: PointerEvent
+	}
+}
+
+extension VNCProtocol.WheelEvents {
+	var data: Data {
+		var data = Data()
+		let stepData = step.data
+
+		for _ in 0..<steps {
+			data.append(stepData)
+		}
+
+		data.append(release.data)
+
+		return data
+	}
+
+	func send(connection: NetworkConnectionWriting) async throws {
+		try await connection.write(data: data)
+	}
+}

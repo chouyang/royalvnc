@@ -22,12 +22,13 @@ extension VNCConnection {
 	}
 
 	func enqueueFramebufferUpdateRequest() {
+		let incremental = state.incrementalUpdatesEnabled
+
+		// Continuous updates only bring changes, not everything again.
 		guard let framebuffer,
-              !state.areContinuousUpdatesEnabled else {
+              !(state.areContinuousUpdatesEnabled && incremental) else {
             return
         }
-        
-		let incremental = state.incrementalUpdatesEnabled
 
 		let fullFramebufferRegion = VNCRegion(location: .zero,
 											  size: framebuffer.size)
