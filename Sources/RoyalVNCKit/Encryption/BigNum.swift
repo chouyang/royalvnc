@@ -6,6 +6,7 @@ import Foundation
 
 // MARK: - CryptoSwift Implementation
 @_implementationOnly import CryptoSwift
+@_implementationOnly import modexp
 
 final class BigNum {
     private var bigInt: BigUInteger
@@ -26,12 +27,6 @@ extension BigNum {
         return isIt
     }
 
-    var bytesCount: Int32 {
-        let count = self.bigInt.serialize().count
-        
-        return .init(count)
-    }
-
     var bitsCount: Int32 {
         let count = self.bigInt.bitWidth
 
@@ -48,15 +43,52 @@ extension BigNum {
                        g: BigNum,
                        x: BigNum,
                        p: BigNum) -> Bool {
-        y.bigInt = g.bigInt.power(x.bigInt, modulus: p.bigInt)
-        
+        // CryptoSwift is far too slow for the 4096-bit numbers macOS uses: a
+        // login took over 30 seconds on an iPhone in a debug build. It remains
+        // only for even moduli, which the fast version can't handle.
+        guard let result = fastModExp(base: g.bigInt.serialize(),
+                                      exponent: x.bigInt.serialize(),
+                                      modulus: p.bigInt.serialize()) else {
+            y.bigInt = g.bigInt.power(x.bigInt, modulus: p.bigInt)
+
+            return true
+        }
+
+        y.bigInt = .init(result)
+
         return true
     }
 
-    func bigEndianData() -> Data? {
+    /// The number padded with leading zeros to `length` bytes, or nil if it's longer.
+    func bigEndianData(length: Int) -> Data? {
         let data = self.bigInt.serialize()
-        
-        return data
+
+        guard data.count <= length else {
+            return nil
+        }
+
+        return Data(count: length - data.count) + data
+    }
+
+    private static func fastModExp(base: Data,
+                                   exponent: Data,
+                                   modulus: Data) -> Data? {
+        var result = Data(count: modulus.count)
+
+        let success = result.withUnsafeMutableBytes { resultPtr in
+            base.withUnsafeBytes { basePtr in
+                exponent.withUnsafeBytes { exponentPtr in
+                    modulus.withUnsafeBytes { modulusPtr in
+                        modexp(basePtr.bindMemory(to: UInt8.self).baseAddress, base.count,
+                               exponentPtr.bindMemory(to: UInt8.self).baseAddress, exponent.count,
+                               modulusPtr.bindMemory(to: UInt8.self).baseAddress, modulus.count,
+                               resultPtr.bindMemory(to: UInt8.self).baseAddress)
+                    }
+                }
+            }
+        }
+
+        return success ? result : nil
     }
 }
 

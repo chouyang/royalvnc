@@ -57,6 +57,10 @@ private extension VNCConnection {
 			throw VNCError.authentication(.noAuthenticationDataProvided)
 		}
 
+		// The user may be typing, so only the server's time counts.
+		stopLoginTimer()
+		defer { startLoginTimer() }
+
 		guard let credential: VNCCredential? = await withCheckedContinuation({ [weak self] continuation in
 			guard let self else {
 				continuation.resume(returning: nil)

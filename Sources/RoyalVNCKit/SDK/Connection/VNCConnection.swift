@@ -57,6 +57,11 @@ public final class VNCConnection: NSObjectOrAnyObject {
 	var receiveTask: Task<(), Error>?
 	var sendTask: Task<(), Error>?
 
+	/// Time for everything between the open connection and the finished login,
+	/// not counting the time in which the user is asked for credentials.
+	var loginTimeLimit: TimeInterval = 20
+	private var loginTimer: Task<(), Never>?
+
 	let maxSupportedProtocolVersion = VNCProtocol.ProtocolVersion(majorVersion: 3,
 																  minorVersion: 8)
 
@@ -328,6 +333,28 @@ extension VNCConnection {
 	}
 }
 
+// MARK: - Login Time Limit
+extension VNCConnection {
+	/// Ends the connection if the server stops answering during the login.
+	/// Nothing else would: the connection itself can stay open forever.
+	func startLoginTimer() {
+		let timeLimit = loginTimeLimit
+
+		loginTimer = Task { [weak self] in
+			try? await Task.sleep(nanoseconds: .init(timeLimit * 1_000_000_000))
+
+			guard !Task.isCancelled else { return }
+
+			self?.handleBreakingError(VNCError.connection(.loginTimedOut))
+		}
+	}
+
+	func stopLoginTimer() {
+		loginTimer?.cancel()
+		loginTimer = nil
+	}
+}
+
 // MARK: - Connection State Change Handling
 private extension VNCConnection {
 	func connectionStatusDidChange(_ newState: NetworkConnectionStatus) {
@@ -365,14 +392,18 @@ private extension VNCConnection {
 
 	func connectionDidBecomeReady() {
 		Task {
+			startLoginTimer()
+
 			do {
 				try await handshake()
 			} catch {
+				stopLoginTimer()
 				handleBreakingError(error)
 
                 return
 			}
 
+			stopLoginTimer()
 			updateConnectionState(.connected)
 
 			startSendLoop()

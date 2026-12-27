@@ -28,7 +28,8 @@ extension VNCProtocol.ARDAuthentication {
 
 			guard let secretKey = Self.computeSharedKey(prime: prime,
 														peerKey: peerKey,
-														privateKey: keyPair.privateKey),
+														privateKey: keyPair.privateKey,
+														keyLength: keyLength),
 				  !secretKey.isEmpty else {
 				return nil
 			}
@@ -75,14 +76,10 @@ private extension VNCProtocol.ARDAuthentication.DiffieHellmanKeyAgreement {
 			return nil
 		}
 
-		// Check key lengths of generated private and public DH keys
-		guard bigPrivKey.bytesCount == keyLength,
-			  bigPubKey.bytesCount == keyLength else {
-			return nil
-		}
-
-		guard let privKey = bigPrivKey.bigEndianData(),
-			  let pubKey = bigPubKey.bigEndianData() else {
+		// One key in 256 starts with a zero byte. The server expects keys of
+		// exactly `keyLength` bytes, so pad them instead of giving up.
+		guard let privKey = bigPrivKey.bigEndianData(length: keyLength),
+			  let pubKey = bigPubKey.bigEndianData(length: keyLength) else {
 			return nil
 		}
 
@@ -94,7 +91,8 @@ private extension VNCProtocol.ARDAuthentication.DiffieHellmanKeyAgreement {
 
 	static func computeSharedKey(prime: Data,
 								 peerKey: Data,
-								 privateKey: Data) -> Data? {
+								 privateKey: Data,
+								 keyLength: Int) -> Data? {
 		guard let bigPrime = BigNum(data: prime),
 			  let bigPrivKey = BigNum(data: privateKey),
 			  let bigPeerKey = BigNum(data: peerKey) else {
@@ -112,7 +110,8 @@ private extension VNCProtocol.ARDAuthentication.DiffieHellmanKeyAgreement {
 			return nil
 		}
 
-		guard let sharedKey = bigSharedKey.bigEndianData() else {
+		// Both sides hash the secret, so they must agree on its length too.
+		guard let sharedKey = bigSharedKey.bigEndianData(length: keyLength) else {
 			return nil
 		}
 

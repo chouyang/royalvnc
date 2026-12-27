@@ -25,6 +25,11 @@ zTarget = Target.target(name: "Z", linkerSettings: [
 
 let d3desTarget = Target.target(name: "d3des")
 
+let modexpTarget = Target.target(name: "modexp", cSettings: [
+    // Logins run in debug builds too, and unoptimized this takes ten times as long.
+    .unsafeFlags([ "-O2" ], .when(configuration: .debug))
+])
+
 let package = Package(
     name: "RoyalVNCKit",
 
@@ -66,6 +71,7 @@ let package = Package(
             dependencies: [
                 "RoyalVNCKitC",
                 .byName(name: d3desTarget.name),
+                .byName(name: modexpTarget.name),
                 .byName(name: zTarget.name),
                 .byName(name: "CryptoSwift"),
                 .product(name: "stb_image", package: "Cstb", condition: .when(platforms: [ .linux, .windows, .android ]))
@@ -81,7 +87,17 @@ let package = Package(
         ),
 
         d3desTarget,
+        modexpTarget,
         zTarget,
+
+        .testTarget(
+            name: "RoyalVNCKitTests",
+            dependencies: [
+                "RoyalVNCKit",
+                .byName(name: "CryptoSwift")
+            ],
+            swiftSettings: [ .swiftLanguageMode(swiftLanguageMode) ]
+        ),
 
         .executableTarget(
             name: "RoyalVNCKitDemo",

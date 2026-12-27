@@ -12,6 +12,9 @@ extension NWConnection: NetworkConnection {
     convenience init(settings: NetworkConnectionSettings) {
         let tcpOptions = NWProtocolTCP.Options()
         tcpOptions.connectionTimeout = settings.connectionTimeout
+        // Input events are a few bytes each. By default TCP holds one back until
+        // the previous one is acknowledged, which takes a whole round trip.
+        tcpOptions.noDelay = true
 
         let connectionParameters = NWParameters(tls: nil,
                                                 tcp: tcpOptions)
