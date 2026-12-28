@@ -443,14 +443,26 @@ extension VNCFramebuffer {
 		notifyDelegateCursorDidUpdate(cursor)
 	}
 
-	func resize(to newSize: VNCSize) {
+	func updateDisplays(_ list: AppleDisplayList) {
+		delegate?.framebuffer(self,
+							  didReceiveDisplays: list)
+	}
+
+	/// - Parameter evenIfUnchanged: Starts over with an empty framebuffer.
+	func resize(to newSize: VNCSize,
+				evenIfUnchanged: Bool = false) {
 		let newScreens: [VNCScreen] = [
 			.init(id: 0,
 				  frame: .init(location: .zero, size: newSize))
 		]
 
-		resize(to: newSize,
-			   screens: newScreens)
+		if evenIfUnchanged {
+			notifyDelegateSizeDidChange(newSize,
+										screens: newScreens)
+		} else {
+			resize(to: newSize,
+				   screens: newScreens)
+		}
 	}
 
 	func resize(to newSize: VNCSize,

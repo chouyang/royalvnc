@@ -111,6 +111,7 @@ extension PictureQualityLevel {
 final class PictureQualityControl: @unchecked Sendable {
 	private let lock = NSLock()
 	private var _wanted: VNCConnection.PictureQuality?
+	private var isWholeScreenRequested = false
 
 	var wanted: VNCConnection.PictureQuality? {
 		get {
@@ -125,6 +126,22 @@ final class PictureQualityControl: @unchecked Sendable {
 
 			_wanted = newValue
 		}
+	}
+
+	func wholeScreenWasRequested() {
+		lock.lock()
+		defer { lock.unlock() }
+
+		isWholeScreenRequested = true
+	}
+
+	private func takeWholeScreenRequest() -> Bool {
+		lock.lock()
+		defer { lock.unlock() }
+
+		defer { isWholeScreenRequested = false }
+
+		return isWholeScreenRequested
 	}
 
 	// Everything below is for the task that receives the updates.
@@ -149,6 +166,10 @@ final class PictureQualityControl: @unchecked Sendable {
 		if wanted != .automatic {
 			adaptive = .init(level: level)
 		} else if adaptive.level == level {
+			if takeWholeScreenRequest() {
+				adaptive.wholeScreenWasRequested()
+			}
+
 			adaptive.pictureArrived(after: seconds, showing: share, at: time)
 		}
 	}
@@ -173,30 +194,41 @@ struct AdaptivePictureQuality {
 	private var patience = Self.shortestPatience
 	private var lastRaise = -Double.infinity
 	private var wholeScreenSeconds = 0.0
-	/// The next picture is the whole screen again, for the better level.
-	private var expectsRefresh = false
+	/// How much of the whole screen still has to come after it was requested, for
+	/// a new connection, another display or a better level. It always takes
+	/// longest, and a Mac sends it in several pictures if it has several displays.
+	private var missingShare = 0.0
+	private var refreshSeconds = 0.0
 
 	init(level: PictureQualityLevel = .balanced) {
 		self.level = level
+	}
+
+	mutating func wholeScreenWasRequested() {
+		missingShare = 1
+		refreshSeconds = 0
 	}
 
 	/// - Parameter share: How much of the screen the picture shows, up to 1.
 	mutating func pictureArrived(after seconds: Double,
 								 showing share: Double,
 								 at time: Double) {
-		let isRefresh = expectsRefresh
+		let isRefresh = missingShare > 0.1
 
-		expectsRefresh = false
+		if isRefresh {
+			missingShare -= share
+			refreshSeconds += seconds
+		}
 
 		if share > 0.2 {
 			wholeScreenSeconds = seconds / share
 		}
 
-		if seconds > Self.slow, !isRefresh {
+		if isRefresh ? refreshSeconds > 1 : seconds > Self.slow {
 			slowPictures = time - lastSlowPicture < 2 ? slowPictures + 1 : 1
 			lastSlowPicture = time
 
-			if slowPictures >= 2 || seconds > 1,
+			if slowPictures >= 2 || isRefresh || seconds > 1,
 			   let lower = PictureQualityLevel(rawValue: level.rawValue - 1) {
 				if time - lastRaise < 15 {
 					patience = min(patience * 2, 60)
@@ -233,7 +265,7 @@ struct AdaptivePictureQuality {
 			level = higher
 			lastRaise = time
 			quickSince = nil
-			expectsRefresh = true
+			wholeScreenWasRequested()
 		}
 	}
 }

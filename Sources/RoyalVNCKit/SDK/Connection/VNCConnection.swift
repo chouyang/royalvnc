@@ -44,6 +44,9 @@ public final class VNCConnection: NSObjectOrAnyObject {
     
     public let framebufferAllocator: VNCFramebufferAllocator?
 
+	/// Called on a background thread when `displays` or `shownDisplay` may have changed.
+	public var displaysDidChange: (() -> Void)?
+
 	// MARK: - Private Properties
 	private let queue = DispatchQueue(label: "com.royalapps.royalvnc.connectionqueue",
 									  attributes: .concurrent)
@@ -53,6 +56,7 @@ public final class VNCConnection: NSObjectOrAnyObject {
 
 	// MARK: - Internal Properties
 	let quality = PictureQualityControl()
+	let displayChoice = DisplayChoice()
 
     let taskPriority = TaskPriority.high
 
@@ -121,6 +125,8 @@ public final class VNCConnection: NSObjectOrAnyObject {
 			VNCPseudoEncodingType.continuousUpdates.rawValue: VNCProtocol.ContinuousUpdatesEncoding(),
 			VNCPseudoEncodingType.extendedDesktopSize.rawValue: VNCProtocol.ExtendedDesktopSizeEncoding(),
 			VNCPseudoEncodingType.desktopSize.rawValue: VNCProtocol.DesktopSizeEncoding(),
+			VNCPseudoEncodingType.appleDisplayInfo.rawValue: VNCProtocol.AppleDisplayInfoEncoding(),
+			VNCPseudoEncodingType.appleDisplayInfo2.rawValue: VNCProtocol.AppleDisplayInfo2Encoding(),
 			VNCPseudoEncodingType.desktopName.rawValue: VNCProtocol.DesktopNameEncoding(),
 			VNCPseudoEncodingType.cursor.rawValue: VNCProtocol.CursorEncoding(),
 			compressionLevelEncodingType: compressionLevelEncoding,
@@ -188,6 +194,13 @@ public final class VNCConnection: NSObjectOrAnyObject {
             // TODO: Make configurable
 			VNCPseudoEncodingType.compressionLevel6.rawValue
 		])
+
+		if state.isAppleRemoteDesktop, displayChoice.isSingle {
+			encs.append(contentsOf: [
+				VNCPseudoEncodingType.appleDisplayInfo.rawValue,
+				VNCPseudoEncodingType.appleDisplayInfo2.rawValue
+			])
+		}
 
 		if usesTightEncoding {
 			let jpegQualityLevel = quality.level.map { $0.jpegQualityLevel } ?? .jpegQualityLevel6

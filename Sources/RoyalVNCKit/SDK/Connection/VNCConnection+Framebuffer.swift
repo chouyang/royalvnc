@@ -25,9 +25,19 @@ extension VNCConnection: VNCFramebufferDelegate {
 	func framebuffer(_ framebuffer: VNCFramebuffer,
 					 sizeDidChange newSize: VNCSize,
 					 screens newScreens: [VNCScreen]) {
+		if !state.isAppleRemoteDesktop {
+			displayChoice.update(with: newScreens)
+		}
+
 		recreateFramebuffer(size: newSize,
 							screens: newScreens,
 							pixelFormat: framebuffer.sourcePixelFormat)
+		displaysDidChange?()
+	}
+
+	func framebuffer(_ framebuffer: VNCFramebuffer,
+					 didReceiveDisplays list: AppleDisplayList) {
+		appleDisplaysDidChange(list, in: framebuffer)
 	}
 }
 

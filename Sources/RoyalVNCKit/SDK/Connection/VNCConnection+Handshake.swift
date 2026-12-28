@@ -296,6 +296,10 @@ private extension VNCConnection {
 																 underlyingError: error)
 		}
 
+		if state.isAppleRemoteDesktop, let displayID = displayChoice.firstIDForMac() {
+			try await VNCProtocol.SetAppleDisplay(displayID: displayID).send(connection: connection)
+		}
+
 		let framebufferSize = VNCSize(width: serverInit.framebufferWidth,
 									  height: serverInit.framebufferHeight)
 

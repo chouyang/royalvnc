@@ -94,7 +94,8 @@ private extension VNCConnection {
 
 		let end = ProcessInfo.processInfo.systemUptime
 		let updatedPixels = framebufferUpdate.rectangles.reduce(0) { $0 + Int($1.width) * Int($1.height) }
-		let allPixels = max(Int(framebuffer.size.width) * Int(framebuffer.size.height), 1)
+		let shownRegion = shownRegion(of: framebuffer)
+		let allPixels = max(Int(shownRegion.width) * Int(shownRegion.height), 1)
 
 		quality.pictureArrived(after: end - start,
 							   showing: min(Double(updatedPixels) / Double(allPixels), 1),
@@ -170,5 +171,7 @@ private extension VNCProtocol.Rectangle {
 	var resizesDesktop: Bool {
 		encodingType == VNCPseudoEncodingType.desktopSize.rawValue.rawValue
 			|| encodingType == VNCPseudoEncodingType.extendedDesktopSize.rawValue.rawValue
+			|| encodingType == VNCPseudoEncodingType.appleDisplayInfo.rawValue.rawValue
+			|| encodingType == VNCPseudoEncodingType.appleDisplayInfo2.rawValue.rawValue
 	}
 }

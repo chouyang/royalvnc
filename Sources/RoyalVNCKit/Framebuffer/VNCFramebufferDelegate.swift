@@ -36,4 +36,8 @@ protocol VNCFramebufferDelegate: AnyObject {
     func framebuffer(_ framebuffer: VNCFramebuffer,
                      sizeDidChange newSize: VNCSize,
                      screens newScreens: [VNCScreen])
+
+    /// Called for every list of displays that a Mac sends.
+    func framebuffer(_ framebuffer: VNCFramebuffer,
+                     didReceiveDisplays list: AppleDisplayList)
 }

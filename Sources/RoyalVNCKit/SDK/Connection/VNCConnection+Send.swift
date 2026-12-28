@@ -30,20 +30,24 @@ extension VNCConnection {
             return
         }
 
-		let fullFramebufferRegion = VNCRegion(location: .zero,
-											  size: framebuffer.size)
-
-		let message = VNCProtocol.FramebufferUpdateRequest(
-			incremental: incremental,
-			xPosition: fullFramebufferRegion.location.x,
-			yPosition: fullFramebufferRegion.location.y,
-			width: fullFramebufferRegion.size.width,
-			height: fullFramebufferRegion.size.height
-		)
-		enqueueClientToServerMessage(message)
+		enqueueFramebufferUpdateRequest(for: shownRegion(of: framebuffer), incremental: incremental)
 
 		if !incremental {
 			state.incrementalUpdatesEnabled = true
+		}
+	}
+
+	func enqueueFramebufferUpdateRequest(for region: VNCRegion, incremental: Bool) {
+		enqueueClientToServerMessage(VNCProtocol.FramebufferUpdateRequest(
+			incremental: incremental,
+			xPosition: region.x,
+			yPosition: region.y,
+			width: region.width,
+			height: region.height
+		))
+
+		if !incremental {
+			quality.wholeScreenWasRequested()
 		}
 	}
 
