@@ -22,30 +22,62 @@ final class PictureTests: XCTestCase {
 		let session = try startSession(quality: .balanced)
 		let server = session.server
 
-		// Nothing may be requested between the choice and the new format: an
-		// answer could be in either of the two.
-		func change(to quality: VNCConnection.PictureQuality, bits: Int, maximum: Int, seed: UInt64, isBetter: Bool) throws {
+		func change(to quality: VNCConnection.PictureQuality, maximum: Int, seed: UInt64, isBetter: Bool) throws {
 			let before = Desktop(width: 300, height: 200, seed: seed)
 
 			session.connection.pictureQuality = quality
 			server.send(try server.update(showing: before))
-			XCTAssertEqual(try server.nextMessage(), .pixelFormat(bits: bits, maximum: maximum))
+			XCTAssertEqual(try server.nextMessage(), .pixelFormat(bits: 32, maximum: maximum))
 			XCTAssertEqual(try server.nextMessage(), .request(incremental: !isBetter, width: 300, height: 200))
 			try session.expect(before)
 
 			let after = Desktop(width: 300, height: 200, seed: seed + 100)
 
-			server.use(bits: bits, maximum: maximum)
+			server.useAskedFormat()
 			server.send(try server.update(showing: after))
 			XCTAssertEqual(try server.nextMessage(), .request(incremental: true, width: 300, height: 200))
 			try session.expect(after)
 		}
 
-		XCTAssertEqual(session.firstPixelFormat, .pixelFormat(bits: 16, maximum: 31))
-		server.use(bits: 16, maximum: 31)
-		try change(to: .best, bits: 32, maximum: 255, seed: 1, isBetter: true)
-		try change(to: .fast, bits: 16, maximum: 15, seed: 2, isBetter: false)
-		try change(to: .balanced, bits: 16, maximum: 31, seed: 3, isBetter: true)
+		XCTAssertEqual(session.firstPixelFormat, .pixelFormat(bits: 32, maximum: 31))
+		server.useAskedFormat()
+		try change(to: .best, maximum: 255, seed: 1, isBetter: true)
+		try change(to: .fast, maximum: 15, seed: 2, isBetter: false)
+		try change(to: .balanced, maximum: 31, seed: 3, isBetter: true)
+	}
+
+	/// A Mac answers a single request with a picture for each display, and with
+	/// one of the pointer. So some can still be on their way when the quality
+	/// changes.
+	func testPicturesFromBeforeAChangeOfQualityDoNoHarm() throws {
+		let session = try startSession(quality: .balanced)
+		let server = session.server
+
+		server.useAskedFormat()
+
+		for (index, quality) in [ VNCConnection.PictureQuality.best, .fast, .balanced, .best, .balanced, .fast ].enumerated() {
+			let picture = Desktop(width: 300, height: 200, seed: UInt64(index + 10))
+
+			session.connection.pictureQuality = quality
+			server.send(try server.update(showing: picture))
+
+			guard case .pixelFormat = try server.nextMessage() else { return XCTFail("No new format") }
+			guard case .request = try server.nextMessage() else { return XCTFail("No request") }
+
+			// Late, and still in the old format.
+			server.send(try server.update(showing: picture))
+			XCTAssertEqual(try server.nextMessage(), .request(incremental: true, width: 300, height: 200), "\(quality)")
+			server.send(server.cursor(width: 3, height: 2, mask: [ 0xE0, 0xE0 ]))
+			XCTAssertEqual(try server.nextMessage(), .request(incremental: true, width: 300, height: 200))
+
+			server.useAskedFormat()
+			server.send(server.cursor(width: 3, height: 2, mask: [ 0xE0, 0xE0 ]))
+			XCTAssertEqual(try server.nextMessage(), .request(incremental: true, width: 300, height: 200))
+			server.send(try server.update(showing: picture))
+			XCTAssertEqual(try server.nextMessage(), .request(incremental: true, width: 300, height: 200))
+			try session.expect(picture)
+			XCTAssertNil(session.user.error)
+		}
 	}
 
 	func testResizedDesktopIsRequestedAsAWhole() throws {
@@ -63,9 +95,9 @@ final class PictureTests: XCTestCase {
 	/// A pointer image comes in the same colors as the pictures.
 	func testPointerIsDrawnWithFewerColors() throws {
 		let session = try startSession(quality: .balanced)
-		let image: [UInt8] = [ 0x00, 0x7C, 0xFF, 0x7F ]
 
-		session.server.send(session.server.cursor(width: 2, height: 1, pixels: image, mask: [ 0xC0 ]))
+		session.server.useAskedFormat()
+		session.server.send(session.server.cursor(width: 2, height: 1, mask: [ 0xC0 ]))
 		XCTAssertEqual(try session.server.nextMessage(), .request(incremental: true, width: 300, height: 200))
 
 		let deadline = Date(timeIntervalSinceNow: 5)
@@ -78,7 +110,7 @@ final class PictureTests: XCTestCase {
 		XCTAssertEqual([UInt8](cursor.imageData), [ 255, 0, 0, 255, 255, 255, 255, 255 ], "Red, white")
 	}
 
-	/// Its decoder can't do 16 bits, which a session may change to at any time.
+	/// Its decoder can't do fewer colors, which a session may change to at any time.
 	func testMacIsNotAskedForAnEncodingWithoutFewerColors() throws {
 		let session = try startSession(quality: .best)
 
@@ -307,8 +339,14 @@ private extension PictureTests {
 
 private final class Spectator: NSObject, VNCConnectionDelegate {
 	private(set) var cursor: VNCCursor?
+	private(set) var error: Error?
 
-	func connection(_ connection: VNCConnection, stateDidChange connectionState: VNCConnection.ConnectionState) {}
+	func connection(_ connection: VNCConnection, stateDidChange connectionState: VNCConnection.ConnectionState) {
+		if let error = connectionState.error {
+			self.error = error
+			print("Disconnected: \(error.localizedDescription)")
+		}
+	}
 	func connection(_ connection: VNCConnection,
 					credentialFor authenticationType: VNCAuthenticationType,
 					completion: @escaping (VNCCredential?) -> Void) { completion(nil) }
@@ -339,8 +377,18 @@ private final class FakeServer {
 	private let listener: Int32
 	private var client: Int32 = -1
 	private var stream = z_stream()
-	private var bits = 32
-	private(set) var maximum = 255
+	private var format = Format()
+	private var askedFormat = Format()
+
+	/// Shades per color of what it sends.
+	var maximum: Int { format.maximum }
+
+	private struct Format {
+		var bits = 32
+		var maximum = 255
+		/// Of blue, green, red.
+		var shifts = [ 0, 8, 16 ]
+	}
 
 	init() throws {
 		listener = socket(AF_INET, SOCK_STREAM, 0)
@@ -396,18 +444,21 @@ private final class FakeServer {
 			+ Data([ 0, 0, 0, 4 ]) + Data("Test".utf8))
 	}
 
-	/// What to send from now on, as the client asked.
-	func use(bits: Int, maximum: Int) {
-		self.bits = bits
-		self.maximum = maximum
+	/// Sends pictures the way the client asked for last from now on.
+	func useAskedFormat() {
+		format = askedFormat
 	}
 
 	func nextMessage() throws -> Message {
 		switch try receive(1)[0] {
 			case 0:
-				let format = try receive(19)
+				let asked = try receive(19)
 
-				return .pixelFormat(bits: Int(format[3]), maximum: word(format, 7))
+				askedFormat = .init(bits: Int(asked[3]),
+									maximum: word(asked, 7),
+									shifts: asked[13...15].reversed().map(Int.init))
+
+				return .pixelFormat(bits: askedFormat.bits, maximum: askedFormat.maximum)
 			case 2:
 				let count = word(try receive(3), 1)
 				let types = try receive(count * 4)
@@ -429,15 +480,14 @@ private final class FakeServer {
 	}
 
 	func update(showing desktop: Desktop) throws -> Data {
-		let channelBits = bits == 32 ? 8 : maximum.trailingZeroBitCount + (maximum + 1).trailingZeroBitCount
 		var pixels = [UInt8]()
 
-		pixels.reserveCapacity(desktop.width * desktop.height * bits / 8)
+		pixels.reserveCapacity(desktop.width * desktop.height * format.bits / 8)
 
 		for index in 0..<desktop.width * desktop.height {
-			let value = (0..<3).reduce(0) { $0 | desktop.level(index * 3 + $1, maximum: maximum) << ($1 * channelBits) }
+			let value = (0..<3).reduce(0) { $0 | desktop.level(index * 3 + $1, maximum: maximum) << format.shifts[$1] }
 
-			for byte in 0..<bits / 8 { pixels.append(UInt8(truncatingIfNeeded: value >> (byte * 8))) }
+			for byte in 0..<format.bits / 8 { pixels.append(UInt8(truncatingIfNeeded: value >> (byte * 8))) }
 		}
 
 		var compressed = [UInt8](repeating: 0, count: pixels.count + 65536)
@@ -463,8 +513,15 @@ private final class FakeServer {
 		Data([ 0, 0, 0, 1 ]) + words(0, 0, width, height, 0xFFFF, 0xFFFF & -223)
 	}
 
-	func cursor(width: Int, height: Int, pixels: [UInt8], mask: [UInt8]) -> Data {
-		Data([ 0, 0, 0, 1 ]) + words(0, 0, width, height, 0xFFFF, 0xFFFF & -239) + Data(pixels) + Data(mask)
+	/// Red and white in turns.
+	func cursor(width: Int, height: Int, mask: [UInt8]) -> Data {
+		let red = maximum << format.shifts[2]
+		let white = format.shifts.reduce(0) { $0 | maximum << $1 }
+		let pixels = (0..<width * height).flatMap { index in
+			(0..<format.bits / 8).map { UInt8(truncatingIfNeeded: (index % 2 == 0 ? red : white) >> ($0 * 8)) }
+		}
+
+		return Data([ 0, 0, 0, 1 ]) + words(0, 0, width, height, 0xFFFF, 0xFFFF & -239) + Data(pixels) + Data(mask)
 	}
 
 	func send(_ data: Data) {

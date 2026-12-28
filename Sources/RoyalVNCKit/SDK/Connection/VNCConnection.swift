@@ -151,7 +151,7 @@ public final class VNCConnection: NSObjectOrAnyObject {
 
 		// TODO: Remove once we support ZRLE for non-24-bit pixel formats
 		if quality.level != nil, state.isAppleRemoteDesktop {
-			// The pixel format may change to one with 16 bits later.
+			// The pixel format may change to one with fewer colors later.
 			customizedFrameEncodings.removeAll(where: { $0 == VNCFrameEncodingType.zrle.rawValue })
 		}
 

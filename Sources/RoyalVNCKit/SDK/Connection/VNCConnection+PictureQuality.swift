@@ -33,8 +33,8 @@ extension VNCConnection {
 		return level.pixelFormat
 	}
 
-	/// Only right after an update for which no other one has been requested yet.
-	/// Otherwise there'd be no telling which format the next one is in.
+	/// Pictures in the format so far can still arrive after this: a Mac answers a
+	/// single request with one for each of its displays.
 	func changePictureQuality(to level: PictureQualityLevel) throws {
 		let isBetter = quality.level.map { level.rawValue > $0.rawValue } ?? true
 
@@ -67,26 +67,29 @@ enum PictureQualityLevel: Int {
 }
 
 extension PictureQualityLevel {
-	/// A Mac hangs up on formats with fewer than 16 bits per pixel. Unused bits
-	/// compress to almost nothing.
+	/// Always 32 bits per pixel, with each color at the top of its own byte. There
+	/// is no telling which level's format a picture has that arrives around a
+	/// change. This way it can be read as either, and only looks a bit darker or
+	/// coarser. The unused bits are zero and compress well.
 	var pixelFormat: VNCProtocol.PixelFormat {
-		switch self {
-			case .fast:
-				.init(bitsPerPixel: 16,
-					  depth: 16,
-					  bigEndian: false,
-					  trueColor: true,
-					  redMax: 15,
-					  greenMax: 15,
-					  blueMax: 15,
-					  redShift: 8,
-					  greenShift: 4,
-					  blueShift: 0)
-			case .balanced:
-				.init(depth: 16)
-			case .best:
-				.init(depth: 24)
+		let bits: UInt8 = switch self {
+			case .fast: 4
+			case .balanced: 5
+			case .best: 8
 		}
+		let max: UInt16 = (1 << bits) - 1
+		let unusedBits = 8 - bits
+
+		return .init(bitsPerPixel: 32,
+					 depth: bits * 3,
+					 bigEndian: false,
+					 trueColor: true,
+					 redMax: max,
+					 greenMax: max,
+					 blueMax: max,
+					 redShift: 16 + unusedBits,
+					 greenShift: 8 + unusedBits,
+					 blueShift: unusedBits)
 	}
 
 	/// Nil asks for pictures without loss.

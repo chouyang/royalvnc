@@ -86,7 +86,12 @@ public final class VNCFramebuffer: NSObjectOrAnyObject {
 
 	var needsColorConversion: Bool {
 		sourceProperties.bytesPerPixel != destinationProperties.bytesPerPixel ||
-		sourceProperties.bitsPerPixel != destinationProperties.bitsPerPixel
+		sourceProperties.bitsPerPixel != destinationProperties.bitsPerPixel ||
+		hasFewerColors
+	}
+
+	private var hasFewerColors: Bool {
+		sourcePixelFormat.trueColor && sourcePixelFormat.redMax < destinationProperties.redMax
 	}
     
 #if canImport(IOSurface) && canImport(CoreVideo)
@@ -522,7 +527,7 @@ private extension VNCFramebuffer {
 		// The last of the four bytes, whatever the byte order.
 		let opaque = UInt32(littleEndian: UInt32(fixedAlpha) << 24)
 
-		let isPacked16BitColor = sourceProperties.bitsPerPixel == 16 && sourcePixelFormat.trueColor && !sourcePixelFormat.bigEndian
+		let isPackedColor = sourcePixelFormat.trueColor && !sourcePixelFormat.bigEndian
 		let red = PackedChannel(max: sourcePixelFormat.redMax, shift: sourcePixelFormat.redShift)
 		let green = PackedChannel(max: sourcePixelFormat.greenMax, shift: sourcePixelFormat.greenShift)
 		let blue = PackedChannel(max: sourcePixelFormat.blueMax, shift: sourcePixelFormat.blueShift)
@@ -542,7 +547,16 @@ private extension VNCFramebuffer {
 					target.storeBytes(of: pixel | opaque, toByteOffset: offset, as: UInt32.self)
 					offset += MemoryLayout<UInt32>.size
 				}
-			} else if isPacked16BitColor { // Fast Path for 16-bit pixels
+			} else if isPackedColor, sourceProperties.bitsPerPixel == 32 { // Fast Path for fewer colors
+				let sourceRow = source.advanced(by: sourceRowOffset)
+
+				for column in 0..<regionWidth {
+					let pixel = UInt32(littleEndian: sourceRow.loadUnaligned(fromByteOffset: column * 4, as: UInt32.self))
+					let color = red.value(of: pixel) << 16 | green.value(of: pixel) << 8 | blue.value(of: pixel)
+
+					target.storeBytes(of: color.littleEndian | opaque, toByteOffset: column * 4, as: UInt32.self)
+				}
+			} else if isPackedColor, sourceProperties.bitsPerPixel == 16 { // Fast Path for 16-bit pixels
 				let sourceRow = source.advanced(by: sourceRowOffset)
 
 				for column in 0..<regionWidth {
@@ -903,7 +917,7 @@ extension VNCFramebuffer {
 }
 */
 
-/// One of the colors in a pixel of up to 16 bits, scaled to the full range.
+/// One of the colors in a pixel, scaled to the full range.
 private struct PackedChannel {
 	private let max: UInt32
 	private let shift: UInt32

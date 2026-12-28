@@ -78,7 +78,7 @@ private extension VNCConnection {
 																				logger: logger) { firstRectangle in
 			// Ask for the next update before decoding this one. Otherwise the server
 			// waits for the decoding and a whole round trip before it starts on it.
-			// A change of quality or of the desktop's size has to come between the two.
+			// A change of quality or of the desktop's size comes with its own request.
 			guard newLevel == nil, !firstRectangle.resizesDesktop else { return }
 
 			enqueueFramebufferUpdateRequest()
