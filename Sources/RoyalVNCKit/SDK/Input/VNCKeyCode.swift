@@ -153,6 +153,10 @@ public extension VNCKeyCode {
 			return .init()
 		}
 
+		if character == "\t" {
+			return [ .tab ]
+		}
+
 		if let asciiValue = character.asciiValue {
 			return [ self.init(asciiCharacter: asciiValue) ]
 		}
@@ -160,12 +164,23 @@ public extension VNCKeyCode {
 		var codes = [VNCKeyCode]()
 
 		for scalar in character.unicodeScalars {
-			let unicodeValue = scalar.value
-
-			codes.append(.init(unicodeValue))
+			codes.append(.init(keySymbol(for: scalar)))
 		}
 
 		return codes
+	}
+
+	/// X11 uses the number of a Latin-1 character as it is. Later ones get another
+	/// 0x1000000, because low numbers mean other things: that of a full-width "("
+	/// is Backspace. The euro sign came before this rule.
+	private static func keySymbol(for scalar: Unicode.Scalar) -> UInt32 {
+		switch scalar {
+			// These spaces only differ in where a line may break. Option-Space types the
+			// first one, and as a shortcut it has to be the space bar.
+			case "\u{A0}", "\u{202F}": space.rawValue
+			case "€": scalar.value
+			default: scalar.value <= 0xFF ? scalar.value : 0x100_0000 | scalar.value
+		}
 	}
 
 	func rawValue(forAppleRemoteDesktop isARD: Bool) -> UInt32 {
