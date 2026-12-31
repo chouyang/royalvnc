@@ -148,6 +148,39 @@ final class PictureTests: XCTestCase {
 			}
 		}
 	}
+
+	func testScrollingWhileDraggingDoesNotDropAnything() throws {
+		for isMac in [ true, false ] {
+			let session = try startSession(quality: nil, isMac: isMac)
+
+			session.connection.mouseButtonDown(.left, x: 7, y: 9)
+			session.connection.mouseWheel(.down, x: 7, y: 9, steps: 1)
+			session.connection.mouseButtonUp(.left, x: 7, y: 9)
+
+			for buttons in isMac ? [ 1, 0 ] : [ 1, 17, 1, 0 ] {
+				XCTAssertEqual(try session.server.nextMessage(), .pointer(buttons: buttons, x: 7, y: 9))
+			}
+		}
+	}
+}
+
+final class ColorDepthTests: XCTestCase {
+	func testEveryPictureQualityHasOne() throws {
+		for (format, expected) in [
+			(PictureQualityLevel.fast.pixelFormat, VNCConnection.Settings.ColorDepth.depth16Bit),
+			(PictureQualityLevel.balanced.pixelFormat, .depth16Bit),
+			(PictureQualityLevel.best.pixelFormat, .depth24Bit),
+			(.init(depth: 8), .depth8Bit)
+		] {
+			let framebuffer = try VNCFramebuffer(logger: VNCPrintLogger(),
+												 size: .init(width: 10, height: 10),
+												 screens: [],
+												 pixelFormat: format,
+												 allocator: nil)
+
+			XCTAssertEqual(framebuffer.colorDepth, expected)
+		}
+	}
 }
 
 final class AdaptivePictureQualityTests: XCTestCase {
@@ -208,6 +241,45 @@ final class AdaptivePictureQualityTests: XCTestCase {
 		XCTAssertEqual(verySlow.level, .balanced)
 		verySlow.pictureArrived(after: 0.8, showing: 0.5, at: time + 0.8)
 		XCTAssertEqual(verySlow.level, .fast)
+	}
+
+	/// The second half was sent in the old quality, so it says nothing about the new one.
+	func testSlowRefreshInTwoPicturesOnlyCountsOnce() {
+		var quality = AdaptivePictureQuality(level: .best)
+
+		quality.wholeScreenWasRequested()
+		quality.pictureArrived(after: 1.2, showing: 0.5, at: time)
+		XCTAssertEqual(quality.level, .balanced)
+		quality.pictureArrived(after: 0.004, showing: 0.01, at: time + 0.1)
+		XCTAssertEqual(quality.level, .balanced)
+	}
+
+	/// Usual for a distant computer. All colors would still be quick enough.
+	func testSlowStartDoesNotRuleOutAllColors() {
+		var quality = AdaptivePictureQuality()
+
+		quality.wholeScreenWasRequested()
+		quality.pictureArrived(after: 0.3, showing: 1, at: time)
+		XCTAssertEqual(watch(&quality, for: 4, pictureTakes: 0.01, share: 0.01), .best)
+
+		var slow = AdaptivePictureQuality()
+
+		slow.wholeScreenWasRequested()
+		slow.pictureArrived(after: 0.9, showing: 1, at: time)
+		XCTAssertEqual(watch(&slow, for: 60, pictureTakes: 0.01, share: 0.01), .balanced)
+	}
+
+	func testFewLatePicturesDoNotRuleOutAllColors() {
+		for (interval, expected) in [ (6, PictureQualityLevel.best), (2, .balanced) ] {
+			var quality = AdaptivePictureQuality()
+
+			for index in 1...200 {
+				time += 0.05
+				quality.pictureArrived(after: index % interval == 0 ? 0.03 : 0.005, showing: 0.01, at: time)
+			}
+
+			XCTAssertEqual(quality.level, expected, "One in \(interval) is late")
+		}
 	}
 
 	func testSmallChangesDoNotHideHowLongTheWholeScreenTakes() {

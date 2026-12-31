@@ -92,7 +92,12 @@ extension NetworkConnectionReading {
     }
 
     func readPadding(length: Int) async throws {
-        _ = try await readBuffered(length: length)
+        var remainingBytes = length
+
+        while remainingBytes > 0 {
+            remainingBytes -= try await read(minimumLength: 1,
+                                             maximumLength: min(remainingBytes, 1024 * 64)).count
+        }
     }
 
     func readUInt8() async throws -> UInt8 {
@@ -188,6 +193,11 @@ extension NetworkConnectionReading {
     func readString(encoding: String.Encoding) async throws -> String {
         let length = try await readUInt32()
 
+        // Only names and reasons are sent like this.
+        guard length <= 1024 * 1024 else {
+            throw VNCError.protocol(.invalidData)
+        }
+
         let stringValue = try await readString(encoding: encoding,
                                                length: .init(length))
 
@@ -202,8 +212,9 @@ extension NetworkConnectionReading {
 
         let data = try await readBuffered(length: .init(length))
 
-        guard let stringValue = String(data: data,
-                                       encoding: encoding) else {
+        // The name of a computer or a reason may be in an older encoding than UTF-8.
+        guard let stringValue = String(data: data, encoding: encoding)
+                ?? String(data: data, encoding: .isoLatin1) else {
             throw VNCError.protocol(.invalidData)
         }
 

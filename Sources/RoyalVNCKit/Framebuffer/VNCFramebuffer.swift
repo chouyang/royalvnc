@@ -68,15 +68,21 @@ public final class VNCFramebuffer: NSObjectOrAnyObject {
 #if canImport(ObjectiveC)
 	@objc
 #endif
+	/// The lowest that has all colors of the pictures. Those of the lower picture
+	/// qualities have depths of their own.
 	public var colorDepth: VNCConnection.Settings.ColorDepth {
-		guard let depth = VNCConnection.Settings.ColorDepth(rawValue: .init(sourceProperties.colorDepth)) else {
-			fatalError("Failed to convert color depth")
+		switch sourceProperties.colorDepth {
+			case ...8: .depth8Bit
+			case ...16: .depth16Bit
+			default: .depth24Bit
 		}
-
-		return depth
 	}
 
 	// MARK: - Internal Properties
+	/// The display that this is the picture of, if the server is a Mac and shows a single
+	/// one. Right after a change it may not be the one that was asked for.
+	public let displayID: UInt32?
+
 	private(set) var sourcePixelFormat: VNCProtocol.PixelFormat
 	weak var delegate: VNCFramebufferDelegate?
 	let logger: VNCLogger
@@ -125,19 +131,33 @@ public final class VNCFramebuffer: NSObjectOrAnyObject {
 	private let height: Int
 
 #if canImport(CoreImage)
-	private let ciContext: CIContext
+	/// Slow to create, and not everyone asks for images.
+	private static let ciContext = CIContext(options: [
+		.allowLowPower: true,
+		.outputColorSpace: rgbColorSpace,
+		.outputPremultiplied: false
+	])
+
 	private let ciImageOptions: [CIImageOption: Any]?
 #endif
 
 	private var framebufferHasBeenUpdatedAtLeastOnce = false
 
+	/// Whether the server has said since that it has no desktop at all.
+	private var desktopIsGone = false
+
 	init(logger: VNCLogger,
 		 size: VNCSize,
 		 screens: [VNCScreen],
 		 pixelFormat: VNCProtocol.PixelFormat,
+		 displayID: UInt32? = nil,
          allocator: VNCFramebufferAllocator?) throws {
 		let width = Int(size.width)
 		let height = Int(size.height)
+
+		guard width > 0, height > 0, Self.canHold(fullRegion: .init(location: .zero, size: size)) else {
+			throw VNCError.protocol(.unsupportedDesktopSize(width: size.width, height: size.height))
+		}
 
 		self.size = size
 
@@ -160,6 +180,7 @@ public final class VNCFramebuffer: NSObjectOrAnyObject {
 
 		self.logger = logger
 		self.sourcePixelFormat = pixelFormat
+		self.displayID = displayID
 
 		let sourceProperties = Properties(pixelFormat: pixelFormat,
 										  width: width)
@@ -170,12 +191,6 @@ public final class VNCFramebuffer: NSObjectOrAnyObject {
 		self.destinationProperties = destinationProperties
 
 #if canImport(CoreImage)
-		self.ciContext = .init(options: [
-			.allowLowPower: true,
-			.outputColorSpace: Self.rgbColorSpace,
-			.outputPremultiplied: false
-		])
-
 		self.ciImageOptions = [
 			.colorSpace: Self.rgbColorSpace
 		]
@@ -255,11 +270,11 @@ public extension VNCFramebuffer {
 			return nil
 		}
 
-		guard let finalImage = ciContext.createCGImage(ciImage,
-                                                       from: ciImage.extent,
-                                                       format: .BGRA8,
-                                                       colorSpace: Self.rgbColorSpace,
-                                                       deferred: true) else {
+		guard let finalImage = Self.ciContext.createCGImage(ciImage,
+                                                            from: ciImage.extent,
+                                                            format: .BGRA8,
+                                                            colorSpace: Self.rgbColorSpace,
+                                                            deferred: true) else {
 			return nil
 		}
 
@@ -289,6 +304,14 @@ public extension VNCFramebuffer {
 
 // MARK: - Internal API
 extension VNCFramebuffer {
+	/// Whether anything this large and this far out can be part of a desktop. Metal
+	/// takes 16384 pixels per side, and four 8K displays have fewer than 2^27.
+	static func canHold(fullRegion region: VNCRegion) -> Bool {
+		Int(region.x) + Int(region.width) <= 16384
+			&& Int(region.y) + Int(region.height) <= 16384
+			&& Int(region.width) * Int(region.height) <= 1 << 27
+	}
+
 	/// Changes what the pixels from the server look like. Those already here stay.
 	func changeSourcePixelFormat(_ pixelFormat: VNCProtocol.PixelFormat) {
 		sourcePixelFormat = pixelFormat
@@ -355,7 +378,7 @@ extension VNCFramebuffer {
 	}
 
 	func updateColorMap(_ entries: VNCProtocol.SetColourMapEntries) {
-		let colorMap = ColorMap(entries: entries)
+		let colorMap = ColorMap(entries: entries, former: self.colorMap)
 
 		self.colorMap = colorMap
 	}
@@ -426,6 +449,9 @@ extension VNCFramebuffer {
 	}
 
 	func didUpdate(region: VNCRegion) {
+		// Nothing was drawn then.
+		guard isValidRegion(region) else { return }
+
         guard !isBatchingUpdates else {
             regionsUpdatedInBatch.append(region)
             
@@ -456,13 +482,9 @@ extension VNCFramebuffer {
 				  frame: .init(location: .zero, size: newSize))
 		]
 
-		if evenIfUnchanged {
-			notifyDelegateSizeDidChange(newSize,
-										screens: newScreens)
-		} else {
-			resize(to: newSize,
-				   screens: newScreens)
-		}
+		resize(to: newSize,
+			   screens: newScreens,
+			   evenIfUnchanged: evenIfUnchanged)
 	}
 
 	func resize(to newSize: VNCSize,
@@ -474,11 +496,20 @@ extension VNCFramebuffer {
 	}
 
 	func resize(to newSize: VNCSize,
-				screens newScreens: [VNCScreen]) {
+				screens newScreens: [VNCScreen],
+				evenIfUnchanged: Bool = false) {
+		guard newSize.width > 0, newSize.height > 0 else {
+			// A computer may lose its last display for a while. The last picture
+			// stays until there is something new to show.
+			desktopIsGone = true
+
+			return
+		}
+
 		let sizeDidChange = newSize != size
 		let screensDidChange = newScreens != screens
 
-		guard sizeDidChange || screensDidChange else {
+		guard sizeDidChange || screensDidChange || desktopIsGone || evenIfUnchanged else {
 			// If the framebuffer size and screens are the same as before, there's nothing to do
 			return
 		}
@@ -610,11 +641,9 @@ private extension VNCFramebuffer {
 		let sourceBytesPerPixel = sourceProperties.bytesPerPixel
 		let destinationBytesPerPixel = destinationProperties.bytesPerPixel
 
-#if DEBUG
         guard pixelData.count == sourceBytesPerPixel else {
             return
         }
-#endif
 
         let fixedAlpha = UInt8(destinationProperties.alphaMax)
 

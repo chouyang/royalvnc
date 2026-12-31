@@ -46,11 +46,7 @@ extension VNCProtocol.ZlibEncoding {
 
 		let totalRAWBytes = Int(rectangle.width) * Int(rectangle.height) * framebuffer.sourceProperties.bytesPerPixel
 
-		guard remainingBytes > 0, totalRAWBytes > 0 else {
-			throw VNCError.protocol(.noData)
-		}
-
-		let output = pixels.reserve(totalRAWBytes)
+		let output = pixels.reserve(max(totalRAWBytes, 1))
 		var count = 0
 
 		while remainingBytes > 0 {
@@ -82,8 +78,13 @@ extension VNCProtocol.ZlibEncoding {
 
 extension VNCProtocol.ZlibEncoding {
 	static func retrieveCompressedData(connection: NetworkConnectionReading,
+									   mostBytes: Int,
 									   logger: VNCLogger) async throws -> Data {
 		let compressedBytesToRead = Int(try await connection.readUInt32())
+
+		guard compressedBytesToRead <= mostBytes else {
+			throw VNCError.protocol(.invalidData)
+		}
 
 		guard compressedBytesToRead > 0 else {
 			logger.logDebug("Nothing to Zlib download, skipping")

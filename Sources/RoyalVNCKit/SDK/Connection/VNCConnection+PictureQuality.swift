@@ -6,6 +6,7 @@ import Foundation
 
 public extension VNCConnection {
 	/// How much of the picture's quality to give up for speed.
+	@frozen
 	enum PictureQuality: String, CaseIterable, Codable, Sendable {
 		/// As good as the network allows at the moment.
 		case automatic
@@ -188,12 +189,19 @@ struct AdaptivePictureQuality {
 
 	private var slowPictures = 0
 	private var lastSlowPicture = -Double.infinity
-	/// Since when a better picture would have been quick, too.
+	/// Since when better pictures would have been quick, too.
 	private var quickSince: Double?
+	/// How many have come since then, and how many of them would not have been quick.
+	private var pictures = 0
+	private var latePictures = 0
 	/// How long that has to go on. Doubles each time it was too optimistic.
 	private var patience = Self.shortestPatience
 	private var lastRaise = -Double.infinity
+	/// At the level in use.
 	private var wholeScreenSeconds = 0.0
+	/// The network has to get up to speed for the first picture after a request for the
+	/// whole screen, so that one takes longer than the next ones will.
+	private var isWholeScreenFromRefresh = false
 	/// How much of the whole screen still has to come after it was requested, for
 	/// a new connection, another display or a better level. It always takes
 	/// longest, and a Mac sends it in several pictures if it has several displays.
@@ -222,6 +230,7 @@ struct AdaptivePictureQuality {
 
 		if share > 0.2 {
 			wholeScreenSeconds = seconds / share
+			isWholeScreenFromRefresh = isRefresh
 		}
 
 		if isRefresh ? refreshSeconds > 1 : seconds > Self.slow {
@@ -234,9 +243,14 @@ struct AdaptivePictureQuality {
 					patience = min(patience * 2, 60)
 				}
 
+				wholeScreenSeconds /= level.growth
+				isWholeScreenFromRefresh = false
 				level = lower
 				slowPictures = 0
 				quickSince = nil
+				// What still comes of the refresh doesn't tell more about this level.
+				missingShare = 0
+				refreshSeconds = 0
 
 				return
 			}
@@ -250,18 +264,29 @@ struct AdaptivePictureQuality {
 			return
 		}
 
-		guard seconds * higher.growth < Self.quick || isRefresh else {
-			quickSince = nil
-
-			return
+		if quickSince == nil {
+			pictures = 0
+			latePictures = 0
 		}
 
 		let start = quickSince ?? time
 
 		quickSince = start
+		pictures += 1
+
+		if seconds * higher.growth >= Self.quick, !isRefresh {
+			latePictures += 1
+
+			// On a wireless network, some are always held up a little.
+			if latePictures > max(1, pictures / 5) {
+				quickSince = nil
+
+				return
+			}
+		}
 
 		if time - start >= patience,
-		   wholeScreenSeconds * higher.growth < 0.5 {
+		   wholeScreenSeconds * higher.growth < (isWholeScreenFromRefresh ? 2 : 0.5) {
 			level = higher
 			lastRaise = time
 			quickSince = nil

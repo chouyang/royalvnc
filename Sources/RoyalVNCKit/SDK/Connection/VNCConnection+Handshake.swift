@@ -22,6 +22,7 @@ private extension VNCConnection {
 			logger.logDebug("Received Server Protocol Version: \(protocolVersion.protocolVersion)")
 
 			state.serverProtocolVersion = protocolVersion
+			startLoginTimer()
 		} catch {
 			throw VNCError.ConnectionError.closedDuringHandshake(handshakingPhase: "Receive Protocol Version",
 																 underlyingError: error)
@@ -36,8 +37,10 @@ private extension VNCConnection {
 			let maxSupportedProtocolVersion = maxSupportedProtocolVersion
 
 			// The max. protocol version we currently support is 3.8, so check if the server is within those limits, otherwise downgrade to 3.8
-			if serverProtocolVersion.majorVersion <= maxSupportedProtocolVersion.majorVersion,
-			   serverProtocolVersion.minorVersion <= maxSupportedProtocolVersion.minorVersion {
+			if serverProtocolVersion.isOlderThan3Point7 {
+				clientProtocolVersion = .init(majorVersion: 3, minorVersion: 3)
+			} else if serverProtocolVersion.majorVersion <= maxSupportedProtocolVersion.majorVersion,
+					  serverProtocolVersion.minorVersion <= maxSupportedProtocolVersion.minorVersion {
 				// Server reported a protocol version equal or lower to 3.8, use it
 				clientProtocolVersion = serverProtocolVersion
 			} else {
@@ -57,7 +60,36 @@ private extension VNCConnection {
 																 underlyingError: error)
 		}
 
-		try await receiveNumberOfSecurityTypes()
+		if serverProtocolVersion.isOlderThan3Point7 {
+			try await receiveSecurityTypeFromOldServer()
+		} else {
+			try await receiveNumberOfSecurityTypes()
+		}
+	}
+
+	/// An old server names one kind of sign-in and expects no answer to that.
+	func receiveSecurityTypeFromOldServer() async throws {
+		let number: UInt32
+
+		do {
+			number = try await connection.readUInt32()
+		} catch {
+			throw VNCError.ConnectionError.closedDuringHandshake(handshakingPhase: "Receive Security Type",
+																 underlyingError: error)
+		}
+
+		switch number {
+			case 0:
+				let reason = try? await VNCProtocol.NumberOfSecurityTypes.receiveFailureReason(connection: connection)
+
+				throw VNCError.authentication(.serverOfferedNoAuthTypes(reason: reason))
+			case 1:
+				try await signIn(securityType: .none)
+			case 2:
+				try await signIn(securityType: .vnc)
+			default:
+				throw VNCError.authentication(.clientCouldNotDecideOnSecurityType)
+		}
 	}
 
 	func receiveNumberOfSecurityTypes() async throws {
@@ -103,16 +135,18 @@ private extension VNCConnection {
 
 		let supportedSecurityTypes = supportedTypes.securityTypes
 
+		offeredAuthenticationTypes = supportedSecurityTypes.compactMap { $0.authenticationType }
+
 		if supportedSecurityTypes.contains(.none) {
 			chosenSecurityType = .none
+		} else if prefersPasswordOnly, supportedSecurityTypes.contains(.vnc) {
+			chosenSecurityType = .vnc
 		} else if supportedSecurityTypes.contains(.diffieHellman) {
 			chosenSecurityType = .diffieHellman
 		} else if supportedSecurityTypes.contains(.ultraVNCMSLogonII) {
 			chosenSecurityType = .ultraVNCMSLogonII
 		} else if supportedSecurityTypes.contains(.vnc) {
 			chosenSecurityType = .vnc
-		} else if supportedSecurityTypes.contains(.tight) {
-			chosenSecurityType = .tight
 		} else {
 			chosenSecurityType = .invalid
 		}
@@ -136,6 +170,10 @@ private extension VNCConnection {
 
 		logger.logDebug("Sent Security Type: \(securityType)")
 
+		try await signIn(securityType: securityType)
+	}
+
+	func signIn(securityType: VNCProtocol.SecurityType) async throws {
 		let shouldRequestSecurityTypeResult: Bool
 
 		switch securityType {

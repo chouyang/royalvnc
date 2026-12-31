@@ -32,6 +32,10 @@ extension VNCProtocol.CursorEncoding {
 			return
 		}
 
+		guard width <= 2048, height <= 2048 else {
+			throw VNCError.protocol(.invalidData)
+		}
+
         let maskLength = bytesPerRow * height
         let totalLength = maskLength + pixelsLength
 

@@ -10,7 +10,7 @@ extension VNCConnection {
         logger.logDebug("Starting send loop")
 
 		sendTask = Task(priority: taskPriority) {
-			while !state.disconnectRequested,
+			while !state.disconnectRequested.value,
                   connection.isReady {
 				do {
 					try await send()
@@ -70,7 +70,7 @@ extension VNCConnection {
 
 private extension VNCConnection {
 	func send() async throws {
-		guard !state.disconnectRequested,
+		guard !state.disconnectRequested.value,
               connection.isReady else {
 			return
 		}

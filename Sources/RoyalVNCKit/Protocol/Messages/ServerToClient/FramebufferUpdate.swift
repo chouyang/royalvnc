@@ -60,6 +60,10 @@ extension VNCProtocol.FramebufferUpdate {
 			if let frameEncoding = encoding as? VNCFrameEncoding {
 				logger.logDebug("Decoding frame rectangle \(idx + 1)/\(numberOfRectangles)")
 
+				guard VNCFramebuffer.canHold(fullRegion: rectangle.region) else {
+					throw VNCError.protocol(.invalidData)
+				}
+
 				try await frameEncoding.decodeRectangle(rectangle,
 														framebuffer: framebuffer,
 														connection: connection,

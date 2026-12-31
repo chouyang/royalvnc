@@ -9,16 +9,22 @@ extension VNCFramebuffer {
 		let colors: [LocalPixel]
         let colorsCount: Int
 
-		init(entries: VNCProtocol.SetColourMapEntries) {
-			var colors = [LocalPixel]()
-            
-			for idx in Int(entries.firstColour)..<entries.colors.count {
-				let entry = entries.colors[idx]
-				let localPixel = LocalPixel(red: entry.redUInt8,
-											green: entry.greenUInt8,
-											blue: entry.blueUInt8)
+		/// - Parameter former: The server may send only the colors that have changed.
+		init(entries: VNCProtocol.SetColourMapEntries,
+			 former: ColorMap?) {
+			let firstIndex = Int(entries.firstColour)
+			var colors = former?.colors ?? []
 
-				colors.append(localPixel)
+			let missingColors = firstIndex + entries.colors.count - colors.count
+
+			if missingColors > 0 {
+				colors += repeatElement(LocalPixel(red: 0, green: 0, blue: 0), count: missingColors)
+			}
+
+			for (idx, entry) in entries.colors.enumerated() {
+				colors[firstIndex + idx] = LocalPixel(red: entry.redUInt8,
+													  green: entry.greenUInt8,
+													  blue: entry.blueUInt8)
 			}
 
 			self.colors = colors

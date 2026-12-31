@@ -75,10 +75,12 @@ struct Session {
 extension XCTestCase {
 	/// A session whose first picture has been requested but not sent.
 	///
+	/// - Parameter version: Of the protocol that the server speaks.
 	/// - Parameter setUp: Called before connecting.
 	/// - Parameter firstDisplay: The display that a Mac should be asked for right away.
 	func startSession(quality: VNCConnection.PictureQuality?,
 					  isMac: Bool = true,
+					  version: String? = nil,
 					  firstDisplay: Int? = nil,
 					  setUp: (VNCConnection) -> Void = { _ in }) throws -> Session {
 		let server = try FakeServer()
@@ -101,7 +103,7 @@ extension XCTestCase {
 		connection.connect()
 		addTeardownBlock { connection.disconnect() }
 
-		try server.logIn(isMac: isMac, width: 300, height: 200)
+		try server.logIn(version: version ?? (isMac ? "003.889" : "003.008"), width: 300, height: 200)
 
 		let pixelFormat = try server.nextMessage()
 
@@ -162,7 +164,7 @@ final class FakeServer {
 	let port: UInt16
 	private let listener: Int32
 	private var client: Int32 = -1
-	private var stream = z_stream()
+	private let compressor = Compressor()
 	private var format = Format()
 	private var askedFormat = Format()
 
@@ -196,11 +198,9 @@ final class FakeServer {
 
 		port = UInt16(bigEndian: address.sin_port)
 		setTimeout(of: listener)
-		deflateInit_(&stream, 1, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
 	}
 
 	deinit {
-		deflateEnd(&stream)
 		if client >= 0 { close(client) }
 		close(listener)
 	}
@@ -211,7 +211,7 @@ final class FakeServer {
 		setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 	}
 
-	func logIn(isMac: Bool, width: Int, height: Int) throws {
+	func logIn(version: String, width: Int, height: Int) throws {
 		client = accept(listener, nil, nil)
 
 		guard client >= 0 else { throw Failure.noAnswer }
@@ -220,12 +220,24 @@ final class FakeServer {
 
 		setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
 		setTimeout(of: client)
-		send(Data((isMac ? "RFB 003.889\n" : "RFB 003.008\n").utf8))
-		_ = try receive(12)
-		send(Data([ 1, 1 ]))
-		_ = try receive(1)
-		send(Data([ 0, 0, 0, 0 ]))
-		_ = try receive(1)
+		send(Data("RFB \(version)\n".utf8))
+
+		switch String(decoding: try receive(12), as: UTF8.self) {
+			case "RFB 003.003\n":
+				send(Data([ 0, 0, 0, 1 ]))
+			case "RFB 003.007\n":
+				send(Data([ 1, 1 ]))
+				_ = try receive(1)
+			case "RFB 003.008\n":
+				send(Data([ 1, 1 ]))
+				_ = try receive(1)
+				send(Data([ 0, 0, 0, 0 ]))
+			default:
+				throw Failure.unexpectedMessage
+		}
+
+		guard try receive(1) == [ 1 ] else { throw Failure.unexpectedMessage }
+
 		send(words(width, height) + Data([ 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0 ])
 			+ Data([ 0, 0, 0, 4 ]) + Data("Test".utf8))
 	}
@@ -286,23 +298,8 @@ final class FakeServer {
 			for byte in 0..<format.bits / 8 { pixels.append(UInt8(truncatingIfNeeded: value >> (byte * 8))) }
 		}
 
-		var compressed = [UInt8](repeating: 0, count: pixels.count + 65536)
-		let capacity = compressed.count
-
-		pixels.withUnsafeMutableBufferPointer { input in
-			compressed.withUnsafeMutableBufferPointer { output in
-				stream.next_in = input.baseAddress
-				stream.avail_in = UInt32(input.count)
-				stream.next_out = output.baseAddress
-				stream.avail_out = UInt32(capacity)
-				deflate(&stream, Z_SYNC_FLUSH)
-			}
-		}
-
-		let count = capacity - Int(stream.avail_out)
-
-		return Data([ 0, 0, 0, 1 ]) + words(0, 0, desktop.width, desktop.height, 0, 6, count >> 16, count & 0xFFFF)
-			+ Data(compressed[..<count])
+		return Data([ 0, 0, 0, 1 ]) + words(0, 0, desktop.width, desktop.height, 0, 6)
+			+ compressor.compressWithLength(Data(pixels))
 	}
 
 	func resize(width: Int, height: Int) -> Data {
@@ -385,8 +382,65 @@ final class FakeServer {
 	private func word(_ bytes: [UInt8], _ offset: Int) -> Int {
 		Int(bytes[offset]) << 8 | Int(bytes[offset + 1])
 	}
+}
 
-	private func words(_ values: Int...) -> Data {
-		Data(values.flatMap { [ UInt8($0 >> 8 & 0xFF), UInt8($0 & 0xFF) ] })
+/// Two bytes for each, the way the protocol sends numbers.
+func words(_ values: Int...) -> Data {
+	Data(values.flatMap { [ UInt8($0 >> 8 & 0xFF), UInt8($0 & 0xFF) ] })
+}
+
+/// Like a server's, it goes on where it stopped the last time.
+final class Compressor {
+	private var stream = z_stream()
+
+	init() {
+		deflateInit_(&stream, 1, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
+	}
+
+	deinit {
+		deflateEnd(&stream)
+	}
+
+	func compress(_ data: Data) -> Data {
+		var input = [UInt8](data)
+		var output = [UInt8](repeating: 0, count: input.count + 65_536)
+		let capacity = output.count
+
+		input.withUnsafeMutableBufferPointer { input in
+			output.withUnsafeMutableBufferPointer { output in
+				stream.next_in = input.baseAddress
+				stream.avail_in = UInt32(input.count)
+				stream.next_out = output.baseAddress
+				stream.avail_out = UInt32(capacity)
+				deflate(&stream, Z_SYNC_FLUSH)
+			}
+		}
+
+		return Data(output[..<(capacity - Int(stream.avail_out))])
+	}
+
+	func compressWithLength(_ data: Data) -> Data {
+		let compressed = compress(data)
+
+		return words(compressed.count >> 16, compressed.count) + compressed
+	}
+}
+
+/// A connection that has received everything already.
+final class Script: NetworkConnectionReading {
+	private(set) var rest: Data
+
+	init(data: Data) {
+		rest = data
+	}
+
+	func read(minimumLength: Int, maximumLength: Int) async throws -> Data {
+		guard rest.count >= minimumLength else { throw VNCError.connection(.closed) }
+
+		let part = Data(rest.prefix(maximumLength))
+
+		rest = rest.dropFirst(maximumLength)
+
+		return part
 	}
 }

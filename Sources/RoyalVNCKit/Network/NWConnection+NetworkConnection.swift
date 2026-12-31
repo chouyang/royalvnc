@@ -15,6 +15,13 @@ extension NWConnection: NetworkConnection {
         // Input events are a few bytes each. By default TCP holds one back until
         // the previous one is acknowledged, which takes a whole round trip.
         tcpOptions.noDelay = true
+        // A network that goes away says nothing. Without these, the last picture
+        // would stay for minutes, or for hours if nothing is being sent.
+        tcpOptions.connectionDropTime = 30
+        tcpOptions.enableKeepalive = true
+        tcpOptions.keepaliveIdle = 15
+        tcpOptions.keepaliveInterval = 5
+        tcpOptions.keepaliveCount = 3
 
         let connectionParameters = NWParameters(tls: nil,
                                                 tcp: tcpOptions)

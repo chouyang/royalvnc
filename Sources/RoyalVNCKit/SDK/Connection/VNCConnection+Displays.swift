@@ -98,6 +98,11 @@ final class DisplayChoice: @unchecked Sendable {
 		locked { _isSingle && _displays.count > 1 ? wantedDisplay : nil }
 	}
 
+	/// Nil if it shows all of them.
+	var idShownByMac: UInt32? {
+		locked { if case .one(let id) = shownByMac { id } else { nil } }
+	}
+
 	private var wantedDisplay: VNCDisplay? {
 		_displays.first { $0.id == wantedID } ?? _displays.first(where: \.isMain) ?? _displays.first
 	}

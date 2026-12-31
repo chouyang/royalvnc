@@ -16,6 +16,7 @@ public extension VNCError {
 		case framebufferUpdateReceivedWithoutFramebuffer
 		case framebufferFailedToCreateIOSurface
 		case setColourMapEntriesReceivedWithoutFramebuffer
+		case unsupportedDesktopSize(width: UInt16, height: UInt16)
 		case frameDecode(encodingType: VNCEncodingType, underlyingError: Error?)
 		case zlibDecompress(underlyingError: Error?)
 		case zrleInvalidSubencoding(subencoding: UInt8)
@@ -51,6 +52,10 @@ public extension VNCError {
 					return "Failed to create IOSurface for Framebuffer."
 				case .setColourMapEntriesReceivedWithoutFramebuffer:
 					return "A Set Colour Map Entries request has been retrieved but no Framebuffer has been created yet."
+				case .unsupportedDesktopSize(let width, let height):
+					return width == 0 || height == 0
+						? "The computer has no desktop to show. Is a display connected?"
+						: "The desktop is too large (\(width) × \(height) pixels)."
 				case .frameDecode(let encodingType, let underlyingError):
 					return VNCError.combinedErrorDescription("An error occurred while decoding a Framebuffer Update Message (Encoding Type: \(encodingType)).",
 															 underlyingError: underlyingError)

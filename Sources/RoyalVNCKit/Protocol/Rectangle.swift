@@ -37,4 +37,14 @@ extension VNCProtocol.Rectangle {
 		return .init(location: .init(x: xPosition, y: yPosition),
 					 size: .init(width: width, height: height))
 	}
+
+	/// Where a part of this rectangle is on the desktop.
+	func region(ofPartAtX x: UInt16, y: UInt16, width: UInt16, height: UInt16) throws -> VNCRegion {
+		guard Int(x) + Int(width) <= Int(self.width),
+			  Int(y) + Int(height) <= Int(self.height) else {
+			throw VNCError.protocol(.invalidData)
+		}
+
+		return .init(x: xPosition + x, y: yPosition + y, width: width, height: height)
+	}
 }

@@ -10,6 +10,7 @@ public extension VNCError {
 		case closed
 		case closedDuringHandshake(handshakingPhase: String, underlyingError: Error?)
 		case cancelled
+		case timedOut
 		case loginTimedOut
 		case failed(_ underlyingError: Error?)
 
@@ -26,6 +27,8 @@ public extension VNCError {
 															 underlyingError: underlyingError)
 				case .cancelled:
 					return "The Connection was cancelled."
+				case .timedOut:
+					return "The Server could not be reached in time."
 				case .loginTimedOut:
 					return "The Server took too long to answer the login."
 				case .failed(let underlyingError):

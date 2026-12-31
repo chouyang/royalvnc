@@ -79,12 +79,13 @@ extension VNCConnection {
 
 	/// A Mac scrolls by a single point for every event with only the wheel's
 	/// button down, whether it was released in between or not. Following a finger
-	/// takes hundreds of them a second, so they are sent as one.
+	/// takes hundreds of them a second, so they are sent as one. While another
+	/// button is held, the Mac would take each of them for its release.
 	func enqueueWheelEvents(_ wheel: VNCMouseWheel,
 							nonNormalizedX: UInt16,
 							nonNormalizedY: UInt16,
 							steps: UInt32) {
-		guard settings.inputMode != .none else { return }
+		guard settings.inputMode != .none, mouseButtonState.isEmpty else { return }
 
 		let position = normalizedMousePosition(x: nonNormalizedX,
 											   y: nonNormalizedY)
@@ -92,7 +93,7 @@ extension VNCConnection {
 		enqueueClientToServerMessage(VNCProtocol.WheelEvents(
 			step: .init(buttons: wheel.mousePointerButton, position: position),
 			steps: Int(steps),
-			release: .init(buttons: mouseButtonState, position: position)
+			release: .init(buttons: [ ], position: position)
 		))
 	}
 
@@ -109,23 +110,10 @@ extension VNCConnection {
 
     func normalizedMousePosition(x: UInt16,
                                  y: UInt16) -> VNCProtocol.MousePosition {
-        var normalizedX = x
-        var normalizedY = y
+        guard let size = framebuffer?.size else { return .init(x: 0, y: 0) }
 
-        let framebufferWidth = framebuffer?.size.width ?? 0
-        let framebufferHeight = framebuffer?.size.height ?? 0
-
-        if normalizedY > framebufferHeight {
-            normalizedY = framebufferHeight
-        }
-
-        if normalizedX > framebufferWidth {
-            normalizedX = framebufferWidth
-        }
-
-        let normalizedPosition = VNCProtocol.MousePosition(x: normalizedX,
-                                                           y: normalizedY)
-
-        return normalizedPosition
+        // The desktop is never empty.
+        return .init(x: min(x, size.width - 1),
+                     y: min(y, size.height - 1))
     }
 }

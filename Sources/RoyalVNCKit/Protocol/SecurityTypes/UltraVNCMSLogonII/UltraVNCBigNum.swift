@@ -35,62 +35,24 @@ extension VNCProtocol.UltraVNCMSLogonIIAuthentication.DiffieHellmanKeyAgreement 
 			return .init(num)
 		}
 
-		/// Simple 64bit big integer arithmetic implementation
-		/// (x + y) % m, works even if (x + y) > 64bit
-		static func addM64(x: UInt64,
-						   y: UInt64,
-						   m: UInt64) -> UInt64 {
-			let part = Int64(x + y < x
-							 ? (-1 % .init(m) + 1) % .init(m)
-							 : 0)
-
-			let partU: UInt64 = numericCast(part)
-
-			let result: UInt64 = (x + y) % m + partU
-
-			return result
-		}
-
-		/// (x * y) % m
-		static func mulM64(x: UInt64,
-						   y: UInt64,
-						   m: UInt64) -> UInt64 {
-			var y = y
-			var r = UInt64(0)
-			var x = UInt64(0)
-
-			repeat {
-				x>>=1
-
-				if x & 1 != 0 {
-					r = addM64(x: r, y: y, m: m)
-				}
-
-				y = addM64(x: y, y: y, m: m)
-			} while x > 0
-
-			return r
-		}
-
-		/// (x ^ y) % m
+		/// (b ^ e) % m, for numbers below 2^32, so that no product overflows.
 		static func powM64(b: UInt64,
 						   e: UInt64,
 						   m: UInt64) -> UInt64 {
-			var b = b
-			var r = UInt64(0)
-			var e = UInt64(0)
+			var power = b % m
+			var rest = e
+			var result = 1 % m
 
-			repeat {
-				e>>=1
-
-				if e & 1 != 0 {
-					r = mulM64(x: r, y: b, m: m)
+			while rest > 0 {
+				if rest & 1 == 1 {
+					result = result * power % m
 				}
 
-				b = mulM64(x: b, y: b, m: m)
-			} while e > 0
+				power = power * power % m
+				rest >>= 1
+			}
 
-			return r
+			return result
 		}
 	}
 }

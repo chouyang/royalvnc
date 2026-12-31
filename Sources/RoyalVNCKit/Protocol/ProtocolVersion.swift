@@ -132,6 +132,12 @@ extension VNCProtocol.ProtocolVersion {
 		try await connection.write(data: data)
 	}
 
+	/// Before 3.7 the server decides how to sign in. The numbers between 3.3 and
+	/// 3.7 aren't versions of their own and stand for 3.3.
+	var isOlderThan3Point7: Bool {
+		majorVersion < 3 || (majorVersion == 3 && minorVersion < 7)
+	}
+
 	var is3Point8OrHigher: Bool {
 		let isIt = (majorVersion > 3) ||
 			(majorVersion == 3 && minorVersion >= 8)

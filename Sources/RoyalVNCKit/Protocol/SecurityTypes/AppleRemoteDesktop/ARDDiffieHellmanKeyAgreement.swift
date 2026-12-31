@@ -54,7 +54,9 @@ private extension VNCProtocol.ARDAuthentication.DiffieHellmanKeyAgreement {
 		let bigPubKey = BigNum()
 
 		guard let bigPrime = BigNum(data: prime),
-			  let bigGenerator = BigNum(data: generator) else {
+			  let bigGenerator = BigNum(data: generator),
+			  // Without a number between zero and the prime there is no key.
+			  bigPrime.bitsCount > 1 else {
 			return nil
 		}
 

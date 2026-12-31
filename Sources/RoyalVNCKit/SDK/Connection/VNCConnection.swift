@@ -30,12 +30,22 @@ public final class VNCConnection: NSObjectOrAnyObject {
 #if canImport(ObjectiveC)
 	@objc
 #endif
-	public var framebuffer: VNCFramebuffer?
+	public var framebuffer: VNCFramebuffer? {
+		get { lockedFramebuffer.value }
+		set { lockedFramebuffer.value = newValue }
+	}
+
+	private let lockedFramebuffer = Locked<VNCFramebuffer?>(nil)
 
 #if canImport(ObjectiveC)
 	@objc
 #endif
-	public internal(set) var connectionState = ConnectionState.disconnected
+	public internal(set) var connectionState: ConnectionState {
+		get { lockedConnectionState.value }
+		set { lockedConnectionState.value = newValue }
+	}
+
+	private let lockedConnectionState = Locked(ConnectionState.disconnected)
 
 #if canImport(ObjectiveC)
 	@objc
@@ -47,9 +57,17 @@ public final class VNCConnection: NSObjectOrAnyObject {
 	/// Called on a background thread when `displays` or `shownDisplay` may have changed.
 	public var displaysDidChange: (() -> Void)?
 
+	/// Whether to sign in with a password alone if the server lets the client choose
+	/// between that and an account. A Mac does if such a password was set up on it.
+	public var prefersPasswordOnly = false
+
+	/// The ways of signing in that the server offers. Known when it asks for credentials.
+	public internal(set) var offeredAuthenticationTypes = [VNCAuthenticationType]()
+
 	// MARK: - Private Properties
-	private let queue = DispatchQueue(label: "com.royalapps.royalvnc.connectionqueue",
-									  attributes: .concurrent)
+	/// Not concurrent: the connection could then be shown as "preparing" for good,
+	/// because that news overtook the one that it is ready.
+	private let queue = DispatchQueue(label: "com.royalapps.royalvnc.connectionqueue")
 
 	private let sharedZStream: ZlibStream
     private let sharedZRLEZStream: ZlibStream
@@ -63,10 +81,17 @@ public final class VNCConnection: NSObjectOrAnyObject {
 	var receiveTask: Task<(), Error>?
 	var sendTask: Task<(), Error>?
 
+	/// Time to find the server and connect to it. The connection's own limit starts only
+	/// once the address is known, and a name in the local network that nobody has is
+	/// looked for without end.
+	var connectTimeLimit: TimeInterval = 20
 	/// Time for everything between the open connection and the finished login,
 	/// not counting the time in which the user is asked for credentials.
 	var loginTimeLimit: TimeInterval = 20
-	private var loginTimer: Task<(), Never>?
+	/// The same from when the server has told its version, unless it is a Mac. Others
+	/// can be set up to ask at the computer whether to let somebody in.
+	var permissionTimeLimit: TimeInterval = 90
+	private var timer: Task<(), Never>?
 
 	let maxSupportedProtocolVersion = VNCProtocol.ProtocolVersion(majorVersion: 3,
 																  minorVersion: 8)
@@ -116,7 +141,7 @@ public final class VNCConnection: NSObjectOrAnyObject {
             VNCFrameEncodingType.zlib.rawValue: VNCProtocol.ZlibEncoding(zStream: sharedZStream),
 			VNCFrameEncodingType.zrle.rawValue: VNCProtocol.ZRLEEncoding(zStream: sharedZRLEZStream),
 			VNCFrameEncodingType.hextile.rawValue: hextileEncoding,
-			VNCFrameEncodingType.coRRE.rawValue: VNCProtocol.RREEncoding(),
+			VNCFrameEncodingType.coRRE.rawValue: VNCProtocol.CoRREEncoding(),
 			VNCFrameEncodingType.rre.rawValue: VNCProtocol.RREEncoding(),
 			VNCFrameEncodingType.raw.rawValue: rawEncoding,
 
@@ -311,13 +336,14 @@ extension VNCConnection {
 	func beginConnecting() {
 		updateConnectionState(.connecting)
 
+		startTimer(for: connectTimeLimit, error: .timedOut)
 		connection.start(queue: queue)
 	}
 
 	func beginDisconnecting(error: Error? = nil) {
-		guard !state.disconnectRequested else { return }
+		// Several threads may notice the end at the same time.
+		guard !state.disconnectRequested.exchange(true) else { return }
 
-		state.disconnectRequested = true
 		clientToServerMessageSignal.signal()
 		updateConnectionState(.disconnecting)
 
@@ -356,25 +382,31 @@ extension VNCConnection {
 	}
 }
 
-// MARK: - Login Time Limit
+// MARK: - Time Limits
 extension VNCConnection {
 	/// Ends the connection if the server stops answering during the login.
 	/// Nothing else would: the connection itself can stay open forever.
 	func startLoginTimer() {
-		let timeLimit = loginTimeLimit
+		let mayAskSomebody = state.serverProtocolVersion != nil && !state.isAppleRemoteDesktop
 
-		loginTimer = Task { [weak self] in
+		startTimer(for: mayAskSomebody ? permissionTimeLimit : loginTimeLimit, error: .loginTimedOut)
+	}
+
+	func stopTimer() {
+		timer?.cancel()
+		timer = nil
+	}
+
+	private func startTimer(for timeLimit: TimeInterval, error: VNCError.ConnectionError) {
+		stopTimer()
+
+		timer = Task { [weak self] in
 			try? await Task.sleep(nanoseconds: .init(timeLimit * 1_000_000_000))
 
 			guard !Task.isCancelled else { return }
 
-			self?.handleBreakingError(VNCError.connection(.loginTimedOut))
+			self?.handleBreakingError(VNCError.connection(error))
 		}
-	}
-
-	func stopLoginTimer() {
-		loginTimer?.cancel()
-		loginTimer = nil
 	}
 }
 
@@ -414,24 +446,30 @@ private extension VNCConnection {
 	}
 
 	func connectionDidBecomeReady() {
-		Task {
-			startLoginTimer()
+		startLoginTimer()
 
+		Task {
 			do {
 				try await handshake()
 			} catch {
-				stopLoginTimer()
+				stopTimer()
 				handleBreakingError(error)
 
                 return
 			}
 
-			stopLoginTimer()
+			stopTimer()
+
+			// By the delegate, for example, when it was given the framebuffer.
+			guard !state.disconnectRequested.value else { return }
+
 			updateConnectionState(.connected)
 
+			// Requests everything, unlike the ones that follow. The receiving task
+			// must not start before, as it changes what to ask for.
+			enqueueFramebufferUpdateRequest()
 			startSendLoop()
 			startReceiveLoop()
-			enqueueFramebufferUpdateRequest()
 		}
 	}
 

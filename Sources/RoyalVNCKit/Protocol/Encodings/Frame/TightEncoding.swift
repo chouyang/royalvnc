@@ -46,6 +46,28 @@ extension VNCProtocol {
 }
 
 extension VNCProtocol.TightEncoding {
+	func readCompactLength(connection: NetworkConnectionReading,
+                           logger: VNCLogger) async throws -> Int {
+		var length = 0
+		var shift = 0
+
+		for _ in 0..<2 {
+//            logger.logDebug("Reading Tight Compact Length")
+            
+			let byte = try await connection.readUInt8()
+			length |= Int(byte & 0x7F) << shift
+
+			if (byte & 0x80) == 0 {
+				return length
+			}
+
+			shift += 7
+		}
+
+		// The third byte is always the last, so all of its bits count.
+		return length | Int(try await connection.readUInt8()) << shift
+	}
+
     func decodeRectangle(_ rectangle: VNCProtocol.Rectangle,
                          framebuffer: VNCFramebuffer,
                          connection: NetworkConnectionReading,
@@ -313,27 +335,6 @@ private extension VNCProtocol.TightEncoding {
 				}
 			}
 		}
-	}
-
-	func readCompactLength(connection: NetworkConnectionReading,
-                           logger: VNCLogger) async throws -> Int {
-		var length = 0
-		var shift = 0
-
-		for _ in 0..<3 {
-//            logger.logDebug("Reading Tight Compact Length")
-            
-			let byte = try await connection.readUInt8()
-			length |= Int(byte & 0x7F) << shift
-
-			if (byte & 0x80) == 0 {
-				return length
-			}
-
-			shift += 7
-		}
-
-		throw VNCError.protocol(.invalidData)
 	}
 
 	func readBuffered(connection: NetworkConnectionReading,

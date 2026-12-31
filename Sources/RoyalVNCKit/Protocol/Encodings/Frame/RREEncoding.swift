@@ -33,10 +33,10 @@ extension VNCProtocol.RREEncoding {
 			let subRectangle = try await SubRectangle.receive(bytesPerPixel: bytesPerPixel,
 															  connection: connection)
 
-			let subRegion = VNCRegion(x: rectangle.xPosition + subRectangle.xPosition,
-									  y: rectangle.yPosition + subRectangle.yPosition,
-									  width: subRectangle.width,
-									  height: subRectangle.height)
+			let subRegion = try rectangle.region(ofPartAtX: subRectangle.xPosition,
+												 y: subRectangle.yPosition,
+												 width: subRectangle.width,
+												 height: subRectangle.height)
 
 			var foregroundPixelValue = subRectangle.pixelValue
 

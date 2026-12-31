@@ -75,7 +75,8 @@ extension ZlibStream {
 		}
 	}
 
-    func decompressedData(compressedData: Data) throws -> Data {
+    func decompressedData(compressedData: Data,
+						  mostBytes: Int) throws -> Data {
 		let stream = self.stream
 		let flush = ZlibFlush.noFlush
 
@@ -133,6 +134,10 @@ extension ZlibStream {
 					}
 				} catch {
 					throw VNCError.protocol(.zlibDecompress(underlyingError: error))
+				}
+
+				guard decompressedData.count <= mostBytes else {
+					throw VNCError.protocol(.zlibDecompress(underlyingError: ZlibStreamError.decompressedDataOverflow))
 				}
 
 				if isDone {

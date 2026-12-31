@@ -54,6 +54,7 @@ extension VNCConnection {
                                                 size: size,
                                                 screens: screens,
                                                 pixelFormat: pixelFormat,
+                                                displayID: displayChoice.idShownByMac,
                                                 allocator: framebufferAllocator)
 		} catch {
 			handleBreakingError(error)

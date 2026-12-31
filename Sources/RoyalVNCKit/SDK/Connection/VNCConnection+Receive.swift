@@ -4,13 +4,15 @@ import FoundationEssentials
 import Foundation
 #endif
 
+import Dispatch
+
 // MARK: - Server to Client Messages
 extension VNCConnection {
 	func startReceiveLoop() {
         logger.logDebug("Starting receive loop")
 
         receiveTask = Task(priority: taskPriority) {
-			while !state.disconnectRequested,
+			while !state.disconnectRequested.value,
                   connection.isReady {
 				do {
 					try await receive()
@@ -24,7 +26,7 @@ extension VNCConnection {
 
 private extension VNCConnection {
 	func receive() async throws {
-		guard !state.disconnectRequested else {
+		guard !state.disconnectRequested.value else {
 			// Just ignore, since disconnect has already been requested
 			return
 		}
@@ -71,7 +73,7 @@ private extension VNCConnection {
 		let newLevel = wantedLevel == quality.level ? nil : wantedLevel
 
 		var isNextUpdateRequested = false
-		let start = ProcessInfo.processInfo.systemUptime
+		let start = uptime()
 		let framebufferUpdate = try await VNCProtocol.FramebufferUpdate.receive(connection: connection,
 																				framebuffer: framebuffer,
 																				encodings: encodings,
@@ -92,7 +94,7 @@ private extension VNCConnection {
 		try framebuffer.writeSurface()
 		*/
 
-		let end = ProcessInfo.processInfo.systemUptime
+		let end = uptime()
 		let updatedPixels = framebufferUpdate.rectangles.reduce(0) { $0 + Int($1.width) * Int($1.height) }
 		let shownRegion = shownRegion(of: framebuffer)
 		let allPixels = max(Int(shownRegion.width) * Int(shownRegion.height), 1)
@@ -129,7 +131,8 @@ private extension VNCConnection {
 		logger.logDebug("Receiving Clipboard Text from Server")
 
 		let serverCutText = try await VNCProtocol.ServerCutText.receive(connection: connection,
-																		logger: logger)
+																		logger: logger,
+																		keepsText: settings.isClipboardRedirectionEnabled)
 
 		let text = serverCutText.text
 
@@ -165,6 +168,11 @@ private extension VNCConnection {
 
 		enqueueFramebufferUpdateRequest()
 	}
+}
+
+/// Seconds. ProcessInfo has the same, but Apple wants a reason for its use.
+private func uptime() -> Double {
+	Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
 }
 
 private extension VNCProtocol.Rectangle {

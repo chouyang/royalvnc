@@ -6,7 +6,8 @@ import Foundation
 
 extension VNCConnection {
     final class State {
-		var disconnectRequested = false
+		/// Everything else here belongs to the task that signs in and then receives.
+		let disconnectRequested = Locked(false)
 
 		var serverProtocolVersion: VNCProtocol.ProtocolVersion?
 		var agreedProtocolVersion: VNCProtocol.ProtocolVersion?

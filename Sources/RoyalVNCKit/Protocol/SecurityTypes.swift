@@ -73,6 +73,18 @@ extension VNCProtocol {
 	}
 }
 
+extension VNCProtocol.SecurityType {
+	/// Nil if there is nothing to ask the user, or if this library can't sign in that way.
+	var authenticationType: VNCAuthenticationType? {
+		switch self {
+			case .vnc: .vnc
+			case .diffieHellman: .appleRemoteDesktop
+			case .ultraVNCMSLogonII: .ultraVNCMSLogonII
+			default: nil
+		}
+	}
+}
+
 extension VNCProtocol.SecurityTypes {
 	static func receive(connection: NetworkConnectionReading,
 						number: UInt8) async throws -> Self {

@@ -63,10 +63,15 @@ extension VNCProtocol.ZRLEEncoding {
 			self.tileBuffer = .init(repeating: 0, count: bufferLength)
 		}
 
+		// No way of writing a pixel takes more than four bytes. The rest is for palettes.
+		let mostBytes = Int(rectangle.width) * Int(rectangle.height) * 8 + 64 * 1024
+
 		let compressedData = try await VNCProtocol.ZlibEncoding.retrieveCompressedData(connection: connection,
+																					   mostBytes: mostBytes,
 																					   logger: logger)
 
-		let decompressedData = try zStream.decompressedData(compressedData: compressedData)
+		let decompressedData = try zStream.decompressedData(compressedData: compressedData,
+															mostBytes: mostBytes)
 
 		let stream = DataStream(data: decompressedData)
 
@@ -231,6 +236,10 @@ private extension VNCProtocol.ZRLEEncoding {
 					}
 
 					let indexInPalette = (Int(encoded) >> shift) & mask
+
+					guard indexInPalette < paletteSize else {
+						throw VNCError.protocol(.zrlePaletteIndexOverflow(paletteIndex: indexInPalette, paletteSize: paletteSize))
+					}
 
 					let sourceStartIndex = indexInPalette * 4
 

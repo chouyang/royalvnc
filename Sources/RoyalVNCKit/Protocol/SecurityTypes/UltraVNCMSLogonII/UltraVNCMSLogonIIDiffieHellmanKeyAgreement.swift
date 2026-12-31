@@ -47,7 +47,7 @@ private extension VNCProtocol.UltraVNCMSLogonIIAuthentication.DiffieHellmanKeyAg
         guard generatorNum < maxNum else { return nil }
 
 		let modulusNum = UltraVNCBigNum.dataToBigNum(modulus)
-        guard modulusNum < maxNum else { return nil }
+        guard modulusNum > 1, modulusNum < maxNum else { return nil }
 
 		let privNum = UltraVNCBigNum.randomBigNum(max: .init(maxNum))
         guard privNum < maxNum else { return nil }

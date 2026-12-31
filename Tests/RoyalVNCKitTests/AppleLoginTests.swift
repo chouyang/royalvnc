@@ -38,6 +38,13 @@ final class AppleLoginTests: XCTestCase {
 		XCTAssertEqual(try power(Data([ 7 ]), Data([ 5 ]), Data([ 0x03, 0xE8 ])), Data([ 0x03, 0x27 ]))
 	}
 
+	/// With one of these, a server could end the app or keep it busy forever.
+	func testPrimesThatAllowNoKey() {
+		for prime in [ Data([ 0, 0 ]), Data([ 0, 1 ]) ] {
+			XCTAssertNil(Agreement(prime: prime, generator: Data([ 0, 5 ]), peerKey: Data([ 0, 3 ]), keyLength: 2))
+		}
+	}
+
 	/// One key and one secret in 256 start with a zero byte. The client used to
 	/// give up on such a key and derive the wrong password key from such a secret.
 	func testKeysThatStartWithZeroKeepTheirLength() throws {
@@ -81,11 +88,14 @@ final class AppleLoginTests: XCTestCase {
 
 	/// CryptoSwift needed 18 seconds for this in a debug build on a fast Mac.
 	func testMacSizedLoginIsQuick() throws {
-		let start = ProcessInfo.processInfo.systemUptime
+		// Not the time that passes, which depends on what else the computer is doing.
+		func usedProcessorTime() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000_000 }
+
+		let start = usedProcessorTime()
 		let agreement = Agreement(prime: macSizedPrime, generator: Data([ 0, 5 ]), peerKey: randomData(512), keyLength: 512)
 
 		XCTAssertNotNil(agreement)
-		XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 3)
+		XCTAssertLessThan(usedProcessorTime() - start, 3)
 	}
 }
 

@@ -33,10 +33,10 @@ extension VNCProtocol.CoRREEncoding {
 			let subRectangle = try await SubRectangle.receive(bytesPerPixel: bytesPerPixel,
 															  connection: connection)
 
-			let subRegion = VNCRegion(x: rectangle.xPosition + .init(subRectangle.xPosition),
-									  y: rectangle.yPosition + .init(subRectangle.yPosition),
-									  width: .init(subRectangle.width),
-									  height: .init(subRectangle.height))
+			let subRegion = try rectangle.region(ofPartAtX: .init(subRectangle.xPosition),
+												 y: .init(subRectangle.yPosition),
+												 width: .init(subRectangle.width),
+												 height: .init(subRectangle.height))
 
 			var foregroundPixelValue = subRectangle.pixelValue
 

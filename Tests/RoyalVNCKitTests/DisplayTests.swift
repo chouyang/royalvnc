@@ -68,11 +68,14 @@ final class DisplayTests: XCTestCase {
 		server.send(try server.update(showing: first))
 		XCTAssertEqual(try server.nextMessage(), .request(incremental: true, width: 300, height: 200))
 
+		XCTAssertEqual(session.connection.framebuffer?.displayID, 1, "Not the one that was asked for")
+
 		let framebuffers = session.user.newFramebuffers
 
 		server.send(server.displays(displays, shown: 7, width: 300, height: 200))
 		XCTAssertEqual(try server.nextMessage(), wholeDisplay)
 		XCTAssertEqual(session.user.newFramebuffers, framebuffers + 1, "The old picture has to go")
+		XCTAssertEqual(session.connection.framebuffer?.displayID, 7)
 
 		server.send(try server.update(showing: second))
 		XCTAssertEqual(try server.nextMessage(), .request(incremental: true, width: 300, height: 200))

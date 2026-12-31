@@ -40,7 +40,19 @@ extension VNCProtocol.ARDAuthentication {
 	static func receive(connection: NetworkConnectionReading) async throws -> Self {
 		let generator = try await connection.readBuffered(length: 2)
 		let keySize = try await connection.readUInt16()
+
+		// Calculating takes hours with the largest keys, and minutes with an even
+		// number, which is no prime. A Mac's have 512 bytes.
+		guard (1...1024).contains(keySize) else {
+			throw VNCError.protocol(.invalidData)
+		}
+
 		let prime = try await connection.readBuffered(length: .init(keySize))
+
+		guard let last = prime.last, !last.isMultiple(of: 2) else {
+			throw VNCError.protocol(.invalidData)
+		}
+
 		let peerKey = try await connection.readBuffered(length: .init(keySize))
 
 		guard let auth = Self(generator: generator,
