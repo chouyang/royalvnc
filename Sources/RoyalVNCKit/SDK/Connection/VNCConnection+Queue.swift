@@ -14,6 +14,15 @@ extension VNCConnection {
 						 isDown: Bool) {
 		guard settings.inputMode != .none else { return }
 
+		if state.isAppleRemoteDesktop, let halves = key.halvesForMac {
+			if isDown {
+				enqueueKeyEvent(key: halves.first, isDown: true)
+				enqueueKeyEvent(key: halves.first, isDown: false)
+			}
+			enqueueKeyEvent(key: halves.second, isDown: isDown)
+			return
+		}
+
 		let isARD = state.isAppleRemoteDesktop && settings.remapsModifierKeysForAppleRemoteDesktop
 		let keyCode = key.rawValue(forAppleRemoteDesktop: isARD)
 

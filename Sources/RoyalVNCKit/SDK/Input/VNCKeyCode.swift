@@ -183,6 +183,18 @@ public extension VNCKeyCode {
 		}
 	}
 
+	/// The two halves of a character after U+FFFF, such as an emoji, as UTF-16 has them.
+	///
+	/// The server of macOS ignores the number of such a character. It types each
+	/// half like a character, and apps put the two together.
+	internal var halvesForMac: (first: VNCKeyCode, second: VNCKeyCode)? {
+		guard (0x101_0000...0x110_FFFF).contains(rawValue),
+			  let scalar = Unicode.Scalar(rawValue - 0x100_0000) else { return nil }
+		let units = Array(String(scalar).utf16)
+
+		return (.init(0x100_0000 | UInt32(units[0])), .init(0x100_0000 | UInt32(units[1])))
+	}
+
 	func rawValue(forAppleRemoteDesktop isARD: Bool) -> UInt32 {
 		var remappedRawValue: UInt32?
 

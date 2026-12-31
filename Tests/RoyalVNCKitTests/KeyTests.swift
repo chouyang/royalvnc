@@ -13,6 +13,20 @@ final class KeyTests: XCTestCase {
 		XCTAssertEqual(numbers("\t"), [ 0xFF09 ])
 	}
 
+	/// The server of macOS ignores the numbers of characters after U+FFFF.
+	func testLaterCharactersAreHalvedForAMac() throws {
+		func halves(_ character: Character) throws -> [UInt32]? {
+			let key = try XCTUnwrap(VNCKeyCode.withCharacter(character).first)
+			return key.halvesForMac.map { [ $0.first.rawValue, $0.second.rawValue ] }
+		}
+
+		XCTAssertEqual(try halves("𠮷"), [ 0x100_D842, 0x100_DFB7 ])
+		XCTAssertEqual(try halves("👍"), [ 0x100_D83D, 0x100_DC4D ])
+		XCTAssertNil(try halves("你"))
+		XCTAssertNil(try halves("a"))
+		XCTAssertNil(VNCKeyCode.return.halvesForMac)
+	}
+
 	/// Swift calls none of these a letter or a symbol when they come alone.
 	func testSpacesAndMarksOfOtherScripts() {
 		func numbers(_ character: Unicode.Scalar) -> [UInt32] {
